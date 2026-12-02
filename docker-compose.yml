@@ -33,7 +33,7 @@ x-worker-common: &worker-common
     context: .
     dockerfile: Dockerfile.worker
   image: ecommerce-worker:local
-  environment:
+  environment: &worker-env
     ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=ecommerce_db;Username=ecommerce_user;Password=ecommerce_password"
     RabbitMq__HostName: "rabbitmq"
     RabbitMq__Port: "5672"
@@ -133,6 +133,7 @@ services:
     build:
       context: .
       dockerfile: inventory-service/Dockerfile
+    hostname: inventory-service
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -140,6 +141,7 @@ services:
       DB_PASSWORD: ecommerce_password
       DB_NAME: ecommerce_db
       GRPC_PORT: "50051"
+      METRICS_PORT: "9464"
     ports:
       - "50051:50051"
     depends_on:
@@ -159,12 +161,21 @@ services:
   worker-1:
     <<: *worker-common
     hostname: worker-1
+    environment:
+      <<: *worker-env
+      Metrics__Host: worker-1
   worker-2:
     <<: *worker-common
     hostname: worker-2
+    environment:
+      <<: *worker-env
+      Metrics__Host: worker-2
   worker-3:
     <<: *worker-common
     hostname: worker-3
+    environment:
+      <<: *worker-env
+      Metrics__Host: worker-3
 
   nginx:
     image: nginx:1.27-alpine
@@ -176,6 +187,56 @@ services:
       - api-1
       - api-2
       - api-3
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./docker/prometheus:/etc/prometheus:ro
+    depends_on:
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./docker/alertmanager:/etc/alertmanager:ro
+    depends_on:
+      - mailpit
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./docker/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:12.4.16
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_USERS_DEFAULT_THEME: "dark"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/var/lib/grafana/dashboards/ecommerce-overview.json"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
 
 volumes:
   pgdata:

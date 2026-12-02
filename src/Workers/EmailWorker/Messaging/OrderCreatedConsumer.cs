@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Shared.Messaging;
+using Shared.Observability;
 
 namespace EmailWorker.Messaging;
 
@@ -94,6 +95,7 @@ public sealed class OrderCreatedConsumer : BackgroundService
 
     private async Task HandleAsync(BasicDeliverEventArgs delivery, CancellationToken stoppingToken)
     {
+        using var correlation = Correlation.Begin(delivery.BasicProperties.CorrelationId);
         var channel = _consumeChannel!;
         var attempt = RejectionCount(delivery.BasicProperties) + 1;
 
@@ -121,6 +123,9 @@ public sealed class OrderCreatedConsumer : BackgroundService
                 return;
             }
 
+            _logger.LogInformation("Received message {MessageId} for order {OrderId} (attempt {Attempt}/{Max})",
+                messageId, order.OrderId, attempt, RabbitMqTopology.EmailMaxAttempts);
+
             await using var scope = _scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<EmailWorkerDbContext>();
             await using var tx = await db.Database.BeginTransactionAsync(stoppingToken);
@@ -135,6 +140,7 @@ public sealed class OrderCreatedConsumer : BackgroundService
             {
                 _logger.LogInformation("Message {MessageId} (order {OrderId}) already processed; skipping", messageId, order.OrderId);
                 await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+                EmailMetrics.Record("duplicate");
                 return;
             }
 
@@ -164,6 +170,7 @@ public sealed class OrderCreatedConsumer : BackgroundService
                 await tx.RollbackAsync(CancellationToken.None);
                 // requeue: false -> dead-lettered to the retry queue (see RabbitMqTopology).
                 await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, CancellationToken.None);
+                EmailMetrics.Record("retry");
                 return;
             }
 
@@ -171,6 +178,7 @@ public sealed class OrderCreatedConsumer : BackgroundService
             // a second email would be worse than a missing row.
             await TryCommitAsync(tx, messageId);
             await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+            EmailMetrics.Record("sent");
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -181,9 +189,14 @@ public sealed class OrderCreatedConsumer : BackgroundService
             // Unexpected (e.g. database down before sending): treat as temporary, the retry limit still applies.
             _logger.LogError(ex, "Unexpected error for delivery {DeliveryTag}; sending it to the retry queue", delivery.DeliveryTag);
             if (attempt >= RabbitMqTopology.EmailMaxAttempts)
+            {
                 await DeadLetterAsync(delivery, $"Unexpected error: {ex.Message}", attempt);
+            }
             else
+            {
                 await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, CancellationToken.None);
+                EmailMetrics.Record("retry");
+            }
         }
     }
 
@@ -195,6 +208,7 @@ public sealed class OrderCreatedConsumer : BackgroundService
         var properties = new BasicProperties
         {
             MessageId = source.MessageId,
+            CorrelationId = source.CorrelationId,
             ContentType = source.ContentType,
             DeliveryMode = DeliveryModes.Persistent,
             Timestamp = source.Timestamp,
@@ -213,12 +227,14 @@ public sealed class OrderCreatedConsumer : BackgroundService
             await _publishChannel!.BasicPublishAsync(exchange: "", routingKey: RabbitMqTopology.EmailDeadLetterQueue,
                 mandatory: true, basicProperties: properties, body: delivery.Body, cancellationToken: CancellationToken.None);
             await _consumeChannel!.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+            EmailMetrics.Record("dead_letter");
             return true;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Could not move delivery {DeliveryTag} to the DLQ; rejecting it to the retry queue", delivery.DeliveryTag);
             await _consumeChannel!.BasicRejectAsync(delivery.DeliveryTag, requeue: false, CancellationToken.None);
+            EmailMetrics.Record("retry");
             return false;
         }
     }

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Shared.Messaging;
+using Shared.Observability;
 
 namespace Modules.Notifications.Realtime;
 
@@ -59,6 +60,7 @@ public sealed class OrderEventsConsumer(
 
     private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs message)
     {
+        using var correlation = Correlation.Begin(message.BasicProperties.CorrelationId);
         try
         {
             var pushed = message.RoutingKey switch
@@ -71,6 +73,8 @@ public sealed class OrderEventsConsumer(
             if (pushed)
             {
                 await channel.BasicAckAsync(message.DeliveryTag, multiple: false);
+                logger.LogInformation("Pushed {RoutingKey} message {MessageId} to the SignalR clients",
+                    message.RoutingKey, message.BasicProperties.MessageId);
                 return;
             }
 

@@ -45,9 +45,9 @@ public static class NotificationsModuleExtensions
     public static IEndpointRouteBuilder MapNotificationsHubs(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapHub<OrdersHub>("/hubs/orders",
-            options => options.CloseOnAuthenticationExpiration = true);
+            options => options.CloseOnAuthenticationExpiration = true).DisableHttpMetrics();
         endpoints.MapHub<AdminOrdersHub>("/hubs/admin-orders",
-            options => options.CloseOnAuthenticationExpiration = true);
+            options => options.CloseOnAuthenticationExpiration = true).DisableHttpMetrics();
 
         return endpoints;
     }

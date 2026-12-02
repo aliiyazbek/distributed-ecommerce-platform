@@ -19,7 +19,7 @@
 | 3 | الأداء والتخزين المؤقت | لم يبدأ |
 | 4 | المعالجة غير المتزامنة واللحظية | منجز (الطوابير وعامل البريد، والتحديثات اللحظية مع الصلاحيات) |
 | 5 | التوسع وتوزيع الأحمال | لم يبدأ |
-| 6 | المراقبة وتتبع الأعطال | لم يبدأ |
+| 6 | المراقبة وتتبع الأعطال | منجز (Prometheus وGrafana والتنبيهات وسجلات JSON مع معرّف التتبّع وحماية البيانات) |
 
 ## الفريق
 
@@ -307,3 +307,126 @@ docker compose stop api-2
 - **مع `docker stop api-2`:** 501 طلب مكتمل، `0.00%` أخطاء، `0` طلبات مقطوعة، التوزيع `api-1: 225` / `api-2: 50` / `api-3: 226` خلال 26.5 ثانية.
 - **مع `docker kill api-3`:** 501 طلب مكتمل، `0.00%` أخطاء، `0` طلبات مقطوعة، التوزيع `api-1: 226` / `api-2: 225` / `api-3: 50` خلال 26.6 ثانية.
 - **العمّال الثلاثة:** 15 طلباً متتابعاً وُزِّعت `5 / 5 / 5`، و30 طلباً متزامناً أنتجت 30 بريداً (`11 / 10 / 9`) مع `0` مفقود و`0` مكرر.
+
+## المتطلب السادس: المراقبة وتتبع الأعطال (Monitoring & Observability)
+
+الهدف معرفة ما يحدث داخل النظام، والعلم بالمشكلة قبل أن يخبرنا بها المستخدم. كل أدوات المراقبة تعمل ضمن نفس `docker compose`.
+
+### 1. البنية
+
+```
+api-1/2/3 :8080/metrics ─┐
+worker-1/2/3 :9464 ──────┼──► Prometheus ──(alerts.yml)──► Alertmanager ──► بريد ops@ecommerce.local (Mailpit)
+inventory-service :9464 ─┤        │
+rabbitmq :15692 ─────────┘        ▼
+                               Grafana ◄── Loki ◄── Alloy ◄── سجلات JSON لكل الحاويات (stdout)
+```
+
+| المكوّن | الملفات | الدور |
+|---|---|---|
+| مقاييس الـ API | `src/Host/Program.cs` (OpenTelemetry + `/metrics`) | عدد الطلبات وزمن الاستجابة والحالة لكل نسخة، وCPU والذاكرة |
+| مقاييس عامل البريد | `src/Workers/EmailWorker/Messaging/EmailMetrics.cs`، `Program.cs` | `email_worker_messages_total{result=sent\|retry\|duplicate\|dead_letter}` على المنفذ 9464 |
+| مقاييس خدمة المخزون | `inventory-service/observability.js` (`prom-client`) | `grpc_server_handling_seconds` لكل دالة gRPC ونتيجتها |
+| حجم الطوابير | الـ plugin المدمج `rabbitmq_prometheus` | `rabbitmq_detailed_queue_messages_ready` لكل طابور |
+| Prometheus | `docker/prometheus/prometheus.yml` | يقرأ كل الخدمات كل 5 ثوانٍ |
+| التنبيهات | `docker/prometheus/alerts.yml`، `docker/alertmanager/alertmanager.yml` | القواعد وإرسال البريد |
+| اللوحة | `docker/grafana/` | مصادر البيانات ولوحة "E-Commerce Platform: live monitoring" جاهزة عند التشغيل |
+| السجلات | `docker/alloy/config.alloy` + Loki | جمع سجلات الحاويات وعرضها في Grafana |
+| سجلات JSON ومعرّف التتبّع | `src/Shared/Observability/*`، `src/Shared/Http/CorrelationIdMiddleware.cs`، `docker/nginx/nginx.conf` | سجل JSON واحد لكل سطر، و`X-Correlation-ID` عبر كل الخدمات |
+
+### 2. التشغيل
+
+1. تطبيق التهجير الجديد (عمود `CorrelationId` في جدول `orders."OutboxMessages"`):
+
+```bash
+dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
+```
+
+2. تشغيل كل الحاويات (19 حاوية) وتجهيز بيانات الاختبار:
+
+```bash
+docker compose up -d --build
+node tests/test-5/prepare.mjs
+node tests/test-6/stack-check.mjs
+```
+
+| الأداة | العنوان |
+|---|---|
+| Grafana (اللوحة، دخول مباشر للعرض، `admin`/`admin` للتعديل) | http://127.0.0.1:3000 |
+| Prometheus | http://127.0.0.1:9090 |
+| Alertmanager | http://127.0.0.1:9093 |
+| Mailpit (بريد التنبيهات) | http://localhost:8025 |
+
+### 3. المقاييس على اللوحة
+
+- **عدد الطلبات لكل نسخة:** `sum by (instance) (rate(http_server_request_duration_seconds_count{job="api"}[...]))`، ومجموع كل نسخة خلال الفترة.
+- **زمن الاستجابة:** p50 وp95 وp99 من `http_server_request_duration_seconds_bucket`، لكل نسخة ولكل النظام.
+- **الأخطاء:** نسبة ردود 5xx، والردود حسب الفئة (2xx/4xx/5xx)، وأخطاء gRPC في خدمة المخزون، ونتائج عامل البريد.
+- **حجم الطابور:** الرسائل المنتظرة وقيد المعالجة وعدد المستهلكين لكل طابور، مع خط عتبة التنبيه (20).
+- إضافة لذلك: حالة كل خدمة (UP/DOWN)، والتنبيهات الحالية، وCPU والذاكرة، وسجلات Loki (رحلة طلب حسب معرّف التتبّع، والتحذيرات والأخطاء).
+
+### 4. التنبيهات
+
+| التنبيه | الشرط | المستوى |
+|---|---|---|
+| `QueueBacklog` (امتلاء الطابور) | أكثر من 20 رسالة منتظرة في طابور (عدا `retry` و`dlq`) لمدة 30 ثانية | warning |
+| `HighErrorRate` (ارتفاع الأخطاء) | أكثر من 5% من طلبات الـ API انتهت بـ 5xx خلال دقيقة، مع أكثر من 0.2 طلب/ثانية، لمدة 30 ثانية | critical |
+| `InventoryErrors` | أكثر من 5% من استدعاءات gRPC للمخزون فشلت، لمدة 30 ثانية | critical |
+| `ServiceDown` (إيقاف خدمة) | Prometheus لا يصل لنسخة API أو عامل أو خدمة المخزون أو RabbitMQ لمدة 30 ثانية | critical |
+
+يرسل Alertmanager بريداً إلى `ops@ecommerce.local` عند انطلاق التنبيه (`FIRING`) وعند زواله (`RESOLVED`).
+
+### 5. السجلات ومعرّف التتبّع (Correlation ID)
+
+- كل الخدمات تكتب سطر JSON واحداً لكل حدث بنفس الحقول: `timestamp`، `level`، `service`، `instance`، `correlationId`، `message`، والقيم الإضافية.
+- **مسار المعرّف:** Nginx يقبل `X-Correlation-ID` السليم (حروف وأرقام و`._-` حتى 64 حرفاً) أو يولّد واحداً، ويعيده في الرد ← الـ API (`CorrelationIdMiddleware` و`AsyncLocal`) ← خدمة المخزون عبر metadata الـ gRPC ← عمود `CorrelationId` في الـ Outbox ← خاصية `correlation_id` في رسالة RabbitMQ ← عامل البريد ومستهلك SignalR.
+- يحتوي رد الخطأ 500 على `correlationId` للوصول لسطر الخطأ مباشرة.
+- في Grafana: الصق المعرّف في مربع **Correlation ID** أعلى اللوحة لرؤية رحلة الطلب كاملة.
+
+### 6. حماية البيانات
+
+- لا تُسجَّل أجسام الطلبات ولا الـ query string: Nginx يسجّل `$uri`، والـ API يسجّل `Path` فقط (فالتوكن في `?access_token=` لا يُكتب).
+- أي حقل اسمه حساس (`password`، `token`، `secret`، `authorization`، `connectionString`...) يُكتب `***` (`SensitiveData.cs` في ‎.NET و`redact` في pino).
+- أنماط تخفي JWT و`Bearer ...` و`password=...` داخل أي نص، حتى في رسائل الاستثناءات.
+- مزوّد السجل الوحيد هو الـ formatter الذي يطبّق الإخفاء (`ClearProviders`).
+
+### 7. الإثباتات والنتائج
+
+**اللوحة أثناء الضغط، وتنبيه عند إيقاف خدمة:** `node tests/test-6/load-run.mjs 40 180 60 api-2` (k6 بمعدل 40 طلباً في الثانية لمدة 3 دقائق، وإيقاف `api-2` بعد 60 ثانية):
+
+- 7203 طلباً، `0.00%` أخطاء، `p95 = 9.7 ms`.
+- بعد إيقاف `api-2` انتقل الحمل إلى `api-1` و`api-3` (من 13 إلى 20 طلباً في الثانية لكل منهما) دون أخطاء للمستخدم، بينما انطلق `ServiceDown api-2` ووصل البريد خلال حوالي 50 ثانية.
+
+![اللوحة أثناء الضغط مع تنبيه ServiceDown](docs/monitoring/dashboard-under-load.png)
+
+![بريد التنبيه في Mailpit](docs/monitoring/alert-email.png)
+
+**التنبيهات:** `node tests/test-6/alerts.mjs down inventory-service` و`backlog 30` و`errors`:
+
+| السيناريو (الأزمنة من لحظة الإيقاف) | pending | firing | وصول البريد | RESOLVED بعد الإصلاح |
+|---|---|---|---|---|
+| إيقاف `inventory-service` | 10 ث | 39 ث | 49 ث | نعم |
+| إيقاف العمّال الثلاثة + 30 طلباً (`QueueBacklog`، 30 رسالة) | 13 ث | 44 ث | 54 ث | نعم (فرغ الطابور خلال 3 ث بعد عودة العمّال) |
+| إيقاف PostgreSQL أثناء حمل 10 طلبات/ث (`HighErrorRate` بنسبة 16.4%، ومعه `InventoryErrors`) | 36 ث | 66 ث | 76 ث | نعم |
+
+**تتبّع رحلة طلب واحد:** `node tests/test-6/trace.mjs` ينشئ طلباً بمعرّف معروف ويجمع سجلاته من 8 حاويات (11 من 11 فحصاً):
+
+```
++    0 ms  api-3              info  Creating order for user fe50bb44-... with 1 items
++  178 ms  inventory-service  info  ReserveItems handled
++  337 ms  api-3              info  Created order 11d4c6c0-... in 336ms
++  352 ms  api-3              info  Published order.created message 01a23734-... to RabbitMQ
++  361 ms  nginx              info  POST /api/v1/orders 201
++  361 ms  api-3              info  HTTP POST /api/v1/orders responded 201 in 463.7 ms
++  368 ms  api-3              info  Pushed order.created message 01a23734-... to the SignalR clients
++  391 ms  worker-3           info  Received message 01a23734-... for order 11d4c6c0-... (attempt 1/3)
++ 1024 ms  worker-3           info  Confirmation email for order 11d4c6c0-... sent to rt.customer@test.local via mailpit
+```
+
+![رحلة طلب واحد في Grafana](docs/monitoring/request-journey.png)
+
+**حماية البيانات:** `node tests/test-6/secrets-check.mjs` (تسجيل دخول صحيح وخاطئ، توكن في الترويسة وفي رابط SignalR، توكن مزوّر، وسرّ مكتوب في حقل بحث): `0` ظهور لكلمة المرور أو التوكن أو كلمات مرور قاعدة البيانات في كل السجلات، والسرّ المكتوب ظهر `password=***` (12 من 12 فحصاً).
+
+### 8. مشكلة كشفتها المراقبة
+
+عند إيقاف PostgreSQL، انهارت خدمة المخزون (`Unhandled 'error' event` من `pg.Pool`) ولم تعد للعمل، وكشفها تنبيه `ServiceDown inventory-service` مباشرة. أُضيف `pool.on('error', ...)` في `inventory-service/server.js`، فأصبحت الخدمة تسجّل الخطأ وتعيد الاتصال تلقائياً عند عودة قاعدة البيانات.

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Shared.Observability;
 
 namespace Modules.Orders.Persistence.Outbox;
 
@@ -13,6 +14,7 @@ public sealed class OutboxMessage
     public string RoutingKey { get; private set; } = string.Empty;
     public string Payload { get; private set; } = string.Empty;  // the event as JSON
     public DateTime OccurredAt { get; private set; }
+    public string? CorrelationId { get; private set; }
 
     private OutboxMessage() { } // for EF Core
 
@@ -21,6 +23,7 @@ public sealed class OutboxMessage
         Id = Guid.CreateVersion7(), // time-ordered: new rows go to the end of the index
         RoutingKey = routingKey,
         Payload = JsonSerializer.Serialize(@event, Json),
-        OccurredAt = DateTime.UtcNow
+        OccurredAt = DateTime.UtcNow,
+        CorrelationId = Correlation.Id
     };
 }

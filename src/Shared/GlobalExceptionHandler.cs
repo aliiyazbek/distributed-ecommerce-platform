@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Http;
+using Shared.Observability;
 
 namespace Shared;
 
@@ -23,7 +24,8 @@ public class GlobalExceptionHandler : IExceptionHandler
             Status = StatusCodes.Status500InternalServerError,
             Title = "Internal Server Error",
             Detail = "An unexpected error occurred. Please try again later.",
-            Instance = httpContext.Request.Path
+            Instance = httpContext.Request.Path,
+            Extensions = { ["correlationId"] = Correlation.Id }
         };
 
         httpContext.Response.StatusCode = problemDetails.Status.Value;

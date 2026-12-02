@@ -1,8 +1,9 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 const { Pool } = require('pg');
 const path = require('path');
+const { logger, instrument, startMetricsServer } = require('./observability');
 
 // 1. Setup Database Connection Pool
 const pool = new Pool({
@@ -12,6 +13,8 @@ const pool = new Pool({
     password: process.env.DB_PASSWORD,
     port: process.env.DB_PORT,
 });
+
+pool.on('error', err => logger.error({ error: err.message, code: err.code }, 'PostgreSQL connection lost; the pool will reconnect on the next query'));
 
 // 2. Auto-initialize Database Tables
 async function initDb() {
@@ -30,7 +33,7 @@ async function initDb() {
                 PRIMARY KEY (order_id, product_id)
             );
         `);
-        console.log("Inventory database tables verified.");
+        logger.info('Inventory database tables verified');
     } finally {
         client.release();
     }
@@ -203,29 +206,32 @@ async function releaseOrder(call, callback) {
 // 5. Start Server & Graceful Shutdown
 const server = new grpc.Server();
 server.addService(inventoryProto.InventoryService.service, {
-    checkQuantity,
-    checkQuantities,
-    reserveItems,
-    releaseOrder,
-    InitializeStock: initializeStock
+    checkQuantity: instrument('CheckQuantity', checkQuantity),
+    checkQuantities: instrument('CheckQuantities', checkQuantities),
+    reserveItems: instrument('ReserveItems', reserveItems),
+    releaseOrder: instrument('ReleaseOrder', releaseOrder),
+    InitializeStock: instrument('InitializeStock', initializeStock)
 });
+
+let metricsServer;
 
 initDb().then(() => {
     const bindAddr = `0.0.0.0:${process.env.GRPC_PORT || 50051}`;
     server.bindAsync(bindAddr, grpc.ServerCredentials.createInsecure(), (err, port) => {
         if (err) {
             // Most common cause: another copy of this service is already running on the port.
-            console.error(`Could not bind ${bindAddr}: ${err.message}`);
-            console.error('Is another inventory-service already running? Check with: netstat -ano | findstr :50051');
+            logger.fatal({ bindAddr, error: err.message }, 'Could not bind the gRPC port');
+            logger.fatal('Is another inventory-service already running? Check with: netstat -ano | findstr :50051');
             pool.end(() => process.exit(1));
             return;
         }
-        console.log(`Inventory gRPC Service running on port ${port}`);
+        logger.info({ port }, 'Inventory gRPC Service running');
+        metricsServer = startMetricsServer(Number(process.env.METRICS_PORT || 9464));
     });
 }).catch(err => {
     // Usually Postgres is not running (docker compose up -d) or the .env DB_* values are wrong.
-    console.error(`Could not connect to PostgreSQL at ${process.env.DB_HOST}:${process.env.DB_PORT}: ${err.code || err.message}`);
-    console.error('Start the database with: docker compose up -d');
+    logger.fatal({ dbHost: process.env.DB_HOST, dbPort: process.env.DB_PORT, error: err.code || err.message }, 'Could not connect to PostgreSQL');
+    logger.fatal('Start the database with: docker compose up -d');
     process.exit(1);
 });
 
@@ -234,20 +240,21 @@ process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
 function gracefulShutdown() {
-    console.log('Signal received: closing gRPC server and database pool');
+    logger.info('Signal received: closing gRPC server and database pool');
+    metricsServer?.close();
     server.tryShutdown(() => {
         pool.end(() => {
-            console.log('PostgreSQL pool drained');
+            logger.info('PostgreSQL pool drained');
             process.exit(0);
         });
     });
 }
 
-async function initializeStock(call, callback) {
+async function initializeStock(call, callback, log) {
     const { ProductId, InitialQuantity } = call.request;
     const client = await pool.connect();
-    
-    console.log(`[gRPC] InitializeStock received for Product: ${ProductId} with Qty: ${InitialQuantity}`);
+
+    log.info({ productId: ProductId, initialQuantity: InitialQuantity }, 'InitializeStock received');
 
     try {
         await client.query('BEGIN');
@@ -261,7 +268,6 @@ async function initializeStock(call, callback) {
         callback(null, { Success: true, Message: "Stock initialized successfully" });
     } catch (err) {
         await client.query('ROLLBACK');
-        console.error(`[gRPC] InitializeStock error:`, err.message);
         callback({ code: grpc.status.INTERNAL, details: err.message });
     } finally {
         client.release();
