@@ -1,0 +1,15 @@
+route:
+  receiver: ops-email
+  group_by: [alertname, instance, queue]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: ops-email
+    email_configs:
+      - to: ops@ecommerce.local
+        from: alertmanager@ecommerce.local
+        smarthost: mailpit:1025
+        require_tls: false
+        send_resolved: true

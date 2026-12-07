@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using Shared.Messaging;
+using Shared.Observability;
 
 namespace Modules.Orders.Persistence.Outbox;
 
@@ -84,9 +85,11 @@ public sealed class OutboxPublisher : BackgroundService
         {
             foreach (var message in batch)
             {
+                using var correlation = Correlation.Begin(message.CorrelationId);
                 var properties = new BasicProperties
                 {
                     MessageId = message.Id.ToString(),            // consumers use it to drop duplicates
+                    CorrelationId = Correlation.Id,
                     ContentType = "application/json",
                     DeliveryMode = DeliveryModes.Persistent,       // survives a RabbitMQ restart
                     Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
@@ -100,6 +103,7 @@ public sealed class OutboxPublisher : BackgroundService
                     body: Encoding.UTF8.GetBytes(message.Payload), cancellationToken: cancellationToken);
 
                 published.Add(message.Id);
+                _logger.LogInformation("Published {RoutingKey} message {MessageId} to RabbitMQ", message.RoutingKey, message.Id);
             }
         }
         finally

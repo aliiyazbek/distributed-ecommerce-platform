@@ -1,0 +1,52 @@
+groups:
+  - name: ecommerce
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} ({{ $labels.job }}) is down"
+          description: "Prometheus has not reached {{ $labels.instance }} for more than 30 seconds."
+
+      - alert: QueueBacklog
+        expr: max by (queue) (rabbitmq_detailed_queue_messages_ready{queue!~".*[.](retry|dlq)"}) > 20
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue {{ $labels.queue }} is filling up ({{ $value }} messages waiting)"
+          description: "More than 20 messages have waited in {{ $labels.queue }} for 30 seconds: its consumers are stopped or too slow."
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{job="api", http_response_status_code=~"5.."}[1m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count{job="api"}[1m]))
+          ) > 0.05
+          and
+          sum(rate(http_server_request_duration_seconds_count{job="api"}[1m])) > 0.2
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "API error rate is {{ $value | humanizePercentage }}"
+          description: "More than 5% of API requests ended with a 5xx status during the last minute."
+
+      - alert: InventoryErrors
+        expr: |
+          (
+            sum(rate(grpc_server_handling_seconds_count{job="inventory-service", grpc_code!="OK"}[1m]))
+            /
+            sum(rate(grpc_server_handling_seconds_count{job="inventory-service"}[1m]))
+          ) > 0.05
+          and
+          sum(rate(grpc_server_handling_seconds_count{job="inventory-service"}[1m])) > 0.2
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inventory gRPC error rate is {{ $value | humanizePercentage }}"
+          description: "More than 5% of inventory gRPC calls failed during the last minute."

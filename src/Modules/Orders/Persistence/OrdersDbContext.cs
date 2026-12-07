@@ -52,6 +52,7 @@ public class OrdersDbContext : DbContext
             builder.HasKey(m => m.Id);
             builder.Property(m => m.RoutingKey).IsRequired().HasMaxLength(100);
             builder.Property(m => m.Payload).IsRequired().HasColumnType("jsonb");
+            builder.Property(m => m.CorrelationId).HasMaxLength(64);
             // The publisher always sends the oldest waiting messages first.
             builder.HasIndex(m => m.OccurredAt);
         });

@@ -13,12 +13,24 @@ using Modules.Orders;
 using Modules.Notifications;
 using Shared;
 using Modules.Users.Interfaces;
+using OpenTelemetry.Metrics;
 using Shared.Caching;
 using Shared.Data;
 using Shared.Http;
+using Shared.Observability;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Logging.AddRedactedJsonConsole("ecommerce-api");
+
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics => metrics
+        .AddMeter("Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Http.Connections", "System.Net.Http", "System.Runtime")
+        .AddPrometheusExporter());
+
+builder.Services.AddTransient<CorrelationIdHandler>();
+builder.Services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler<CorrelationIdHandler>());
 
 // 1. Database Configuration
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
@@ -133,6 +145,7 @@ var app = builder.Build();
 
 // 8. Middleware Pipeline (Order is strictly critical)
 app.UseForwardedHeaders(); // Must run first so client IP reflects the real caller behind Nginx
+app.UseMiddleware<CorrelationIdMiddleware>();
 
 // Expose instance name for load-distribution proof (Requirement 5)
 var instanceId = Environment.MachineName;
@@ -180,5 +193,6 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapNotificationsHubs();
+app.MapPrometheusScrapingEndpoint().DisableHttpMetrics();
 
 app.Run();

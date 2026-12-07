@@ -3,11 +3,24 @@ using EmailWorker.Messaging;
 using EmailWorker.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Metrics;
 using Shared.Messaging;
+using Shared.Observability;
 
 // Requirement 4: independent email worker. A separate process from the API: it can be stopped,
 // restarted or crash without affecting orders; messages wait in RabbitMQ meanwhile.
 var builder = Host.CreateApplicationBuilder(args);
+
+builder.Logging.AddRedactedJsonConsole("email-worker");
+
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics => metrics
+        .AddMeter(EmailMetrics.MeterName, "System.Runtime")
+        .AddPrometheusHttpListener(options =>
+        {
+            options.Host = builder.Configuration["Metrics:Host"] ?? "localhost";
+            options.Port = builder.Configuration.GetValue("Metrics:Port", 9464);
+        }));
 
 // Settings come from appsettings.json (Mailpit defaults), then user-secrets in Development
 // (Gmail address + app password, never committed), then environment variables (e.g. Email__SimulateFailure=true).
