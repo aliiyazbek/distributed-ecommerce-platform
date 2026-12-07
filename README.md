@@ -67,11 +67,61 @@ Monitoring: Prometheus :9090 ──► Alertmanager :9093 ──► email (Mailp
 
 ## التشغيل
 
-يُضاف بعد اختيار اللغة والإطار. سيعمل المشروع كاملاً باستخدام Docker بأمر واحد:
+**المتطلبات على الجهاز:** Docker Desktop، و‎.NET 10 SDK مع أداة `dotnet-ef` لتطبيق التهجيرات (`dotnet tool install --global dotnet-ef`)، وNode.js 22 أو أحدث للواجهة وسكربتات الاختبار.
+
+**1. قاعدة البيانات والتهجيرات (مرة واحدة على قاعدة بيانات جديدة).** لا تُطبَّق التهجيرات تلقائياً عند تشغيل الـ API:
 
 ```bash
-docker compose up
+docker compose up -d --wait postgres
+dotnet ef database update --project src/Modules/Users --startup-project src/Host --context UsersDbContext
+dotnet ef database update --project src/Modules/Products --startup-project src/Host --context ProductsDbContext
+dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
+dotnet ef database update --project src/Workers/EmailWorker --context EmailWorkerDbContext
 ```
+
+> إذا كان على الجهاز PostgreSQL مثبّت محلياً على المنفذ `5432` فأوقفه قبل هذه الخطوة، وإلا وصلت التهجيرات إليه بدل حاوية Docker. البديل: تنفيذ التهجيرات بسكربت SQL داخل الحاوية كما في [المتطلب الخامس](#1-التشغيل-وتطبيق-التهجير-migrations).
+
+**2. تشغيل النظام كاملاً (19 حاوية):**
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+**3. حسابات التجربة:**
+
+```bash
+node tests/test-5/prepare.mjs
+```
+
+ينتظر السكربت جاهزية الـ API وخدمة المخزون، ثم ينشئ ثلاثة حسابات كلمة مرورها `RtTest123`: الزبونان `rt.customer@test.local` و`rt.customer2@test.local`، والمسؤول `rt.admin@test.local`، ويضبط مخزون المنتجات الموجودة على 100. على قاعدة بيانات جديدة يضيف المسؤول المنتجات من صفحة **Add product** في المتجر (الاسم والسعر والتصنيف والكمية والصورة).
+
+كل حساب يُنشأ من المتجر يكون زبوناً (Customer). لجعل حساب ما مسؤولاً:
+
+```bash
+docker compose exec -T postgres psql -U ecommerce_user -d ecommerce_db -c "UPDATE users.\"Users\" SET \"RoleId\" = 1 WHERE \"Email\" = 'you@example.com';"
+```
+
+**4. الواجهة:**
+
+```bash
+cd frontend/ecommerce-store
+npm install
+npm run dev
+```
+
+| الخدمة | العنوان |
+|---|---|
+| المتجر | http://localhost:5173 |
+| الـ API عبر Nginx (التوثيق التفاعلي Swagger على `/swagger`) | http://localhost:5169 |
+| RabbitMQ (`ecommerce` / `ecommerce_password`) | http://localhost:15672 |
+| Mailpit (بريد تأكيد الطلبات والتنبيهات) | http://localhost:8025 |
+| Grafana (لوحة المراقبة) | http://127.0.0.1:3000 |
+| Prometheus | http://127.0.0.1:9090 |
+| Alertmanager | http://127.0.0.1:9093 |
+| pgAdmin (`admin@admin.com` / `admin`) | http://localhost:5050 |
+
+للتأكد من أن المراقبة تعمل: `node tests/test-6/stack-check.mjs`. لإيقاف النظام: `docker compose down` (تبقى البيانات في أحجام Docker).
 
 ## المتطلب الرابع: الطوابير غير المتزامنة وعامل البريد
 
