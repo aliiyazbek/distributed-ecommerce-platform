@@ -175,6 +175,21 @@ npm run dev
 | تكرار الحجز للطلب نفسه | رقم الطلب مفتاح لمنع التكرار: الحجز الثاني يعيد `Already reserved` دون خصم جديد |
 | فشل `InitializeStock` عند إضافة منتج | يُحذف المنتج حتى لا يبقى منتج بلا مخزون |
 
+## المتطلب الثالث: الأداء والتخزين المؤقت (Performance & Caching)
+
+| التحسين | التطبيق | المكان |
+|---|---|---|
+| التخزين المؤقت في Redis | Cache-aside على شكل Decorator حول مستودع المنتجات: المنتج (`product:{id}`) لمدة 300 ثانية، وصفحات القائمة لمدة 60 ثانية مع رقم إصدار في المفتاح. كل كتابة تحذف مفتاح المنتج وتغيّر رقم الإصدار، فلا تظهر بيانات قديمة. الكمية لا تُخزَّن أبداً لأنها تُقرأ حيّة من المخزون، وأسعار الطلبات تُقرأ من قاعدة البيانات مباشرة | `src/Modules/Products/Decorators/CachingProductRepositoryDecorator.cs` |
+| تعطّل Redis | القراءة من قاعدة البيانات مباشرة، وتجاوز Redis لمدة 30 ثانية (Circuit Breaker) بدل انتظاره في كل طلب | `src/Shared/Caching/CacheCircuitBreaker.cs` |
+| ETag | بصمة SHA-256 للرد، وإذا أرسل العميل `If-None-Match` بالبصمة نفسها يعود `304` دون جسم | `src/Shared/Http/ETagFilter.cs` |
+| الفهارس | فهارس لترتيب قوائم المنتجات والطلبات وترقيمها، منها فهرس على `lower("Category")` لتصفية التصنيف، وفهرس فريد على البريد | تهجيرات `AddProductListIndexes` و`AddOrderListIndexes` و`AddUniqueUserEmailIndex` |
+| إزالة N+1 بين الخدمات | استدعاء gRPC واحد لكميات الصفحة كلها (`CheckQuantities`)، وواحد لحجز الطلب كله (`ReserveItems`)، بدل استدعاء لكل منتج | `src/Modules/Products/Services/ProductService.cs`، `src/Modules/Orders/Services/OrderService.cs` |
+| نسخة القراءة (Read Replica) | `postgres-replica` تتبع الرئيسية عبر streaming replication. تذهب القراءة إليها فقط إذا كانت قد طبّقت آخر كتابة يجب أن يراها القارئ (موقع WAL يُحفظ في Redis بعد كل كتابة)، وإلا فإلى الرئيسية، فيرى المستخدم ما كتبه فوراً (read-your-writes). تسجيل الدخول والكتابات وأسعار الطلبات دائماً على الرئيسية | `src/Shared/Data/ReadRouter.cs`، `src/Shared/Data/WritePositionInterceptor.cs` |
+
+**كيف يظهر ذلك في الردود:** الترويسة `X-Cache: HIT | MISS | BYPASS` نتيجة الكاش، و`X-Db-Read: REPLICA | PRIMARY` مصدر القراءة، و`ETag` مع `304` عند تكرار الطلب نفسه.
+
+للمقارنة قبل التحسين وبعده يمكن تعطيل الكاش بالمتغير `Caching__Enabled=false`، ونسخة القراءة بـ `ReadReplica__Enabled=false`. تفاصيل التصميم في [docs/performance-testing.md](docs/performance-testing.md) و[docs/database-index-changes.pdf](docs/database-index-changes.pdf) و[docs/caching-refactor-steps-4-6.pdf](docs/caching-refactor-steps-4-6.pdf).
+
 ## المتطلب الرابع: الطوابير غير المتزامنة وعامل البريد
 
 عند إنشاء طلب يُنشر حدث في وسيط الرسائل RabbitMQ، ويردّ التطبيق على الزبون فوراً دون انتظار إرسال البريد. عاملٌ مستقل (Worker) يقرأ الحدث ويرسل بريد تأكيد حقيقياً، ولا تضيع أي رسالة حتى لو توقّف العامل.
