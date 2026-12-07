@@ -123,6 +123,37 @@ npm run dev
 
 للتأكد من أن المراقبة تعمل: `node tests/test-6/stack-check.mjs`. لإيقاف النظام: `docker compose down` (تبقى البيانات في أحجام Docker).
 
+## المتطلب الأول: تصميم الواجهات البرمجية والأمان (API Design & Security)
+
+واجهات REST مقسّمة حسب الموارد، والإصدار جزء من المسار (`/api/v1/...`) عبر مكتبة Asp.Versioning، ويذكر الرد الإصدارات المدعومة في الترويسة `api-supported-versions`. التوثيق التفاعلي على http://localhost:5169/swagger: سجّل الدخول من `POST /api/users/login`، ثم اضغط **Authorize** والصق التوكن، واكتب `1` في حقل `version` لتجربة المسارات المحمية.
+
+### أهم المسارات
+
+| الطريقة والمسار | من يستطيع | الوظيفة |
+|---|---|---|
+| `POST /api/users/register` | الجميع، مع تحديد المعدل | إنشاء حساب زبون |
+| `POST /api/users/login` | الجميع، مع تحديد المعدل | تسجيل الدخول وإرجاع توكن JWT |
+| `GET /api/v1/products?category=&page=&pageSize=` | أي مستخدم مسجّل | قائمة المنتجات مع الكمية المتوفرة من خدمة المخزون |
+| `GET /api/v1/products/{id}` | أي مستخدم مسجّل | تفاصيل منتج |
+| `POST /api/v1/products/CreateProduct` | المسؤول | إضافة منتج مع صورته (`multipart/form-data`) |
+| `PUT /api/v1/products/{id}` | المسؤول | تعديل منتج |
+| `POST /api/v1/orders` | الزبون | إنشاء طلب |
+| `GET /api/v1/orders?page=&pageSize=` | أي مستخدم مسجّل | طلبات الزبون نفسه، وكل الطلبات للمسؤول |
+| `GET /api/v1/orders/{id}` | صاحب الطلب أو المسؤول | تفاصيل طلب، و`403` لغير صاحبه |
+| `PATCH /api/v1/orders/{id}/status` | المسؤول | تغيير حالة الطلب |
+
+### الأمان
+
+| الجانب | التطبيق | المكان |
+|---|---|---|
+| كلمات المرور | تُخزَّن بعد تجزئتها (hash) بـ BCrypt، ولا تُخزَّن كنص صريح | `src/Modules/Users/Services/AuthService.cs` |
+| الهوية | توكن JWT موقّع (HS256) صالح لساعتين، يحمل هوية المستخدم وبريده ودوره، ويُرفض فور انتهاء صلاحيته (`ClockSkew = 0`) | `AuthService.cs`، `src/Host/Program.cs` |
+| الصلاحيات | دوران: `Admin` و`Customer` عبر `[Authorize(Roles = ...)]`، وكل حساب جديد زبون | `src/Modules/*/Controllers` |
+| التحقق من المدخلات | FluentValidation: صيغة البريد، وكلمة مرور من 6 أحرف على الأقل فيها حرف كبير ورقم، وسعر أكبر من صفر، وصورة إلزامية للمنتج، وطلب غير فارغ بكميات موجبة دون تكرار منتج، وحدود الترقيم (`pageSize` من 1 إلى 100). الخطأ يعيد `400` مع السبب | `src/Modules/*/Validators`، والمتحكمات |
+| معالجة الأخطاء | معالج موحّد: أي خطأ غير متوقع يعود `500` بصيغة `ProblemDetails` دون تفاصيل داخلية، ومعه `correlationId` للوصول إلى سطر الخطأ في السجلات | `src/Shared/GlobalExceptionHandler.cs` |
+| تحديد المعدل | 5 طلبات كل 10 ثوانٍ لكل عنوان IP على تسجيل الدخول وإنشاء الحساب، ثم `429` مع `Retry-After`. العدّاد مشترك بين النسخ الثلاث في Redis، ومعه حدّ محلي في كل نسخة يحمي الدخول إذا تعطّل Redis | `src/Shared/Http/RedisAuthRateLimiterMiddleware.cs`، `Program.cs` |
+| ترويسات الأمان | `X-Content-Type-Options: nosniff`، و`X-Frame-Options: DENY`، و`X-XSS-Protection` | `Program.cs` |
+
 ## المتطلب الرابع: الطوابير غير المتزامنة وعامل البريد
 
 عند إنشاء طلب يُنشر حدث في وسيط الرسائل RabbitMQ، ويردّ التطبيق على الزبون فوراً دون انتظار إرسال البريد. عاملٌ مستقل (Worker) يقرأ الحدث ويرسل بريد تأكيد حقيقياً، ولا تضيع أي رسالة حتى لو توقّف العامل.
