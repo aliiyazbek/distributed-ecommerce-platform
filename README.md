@@ -31,6 +31,40 @@
 | لانا أحمد السعدي | 1722194894 |
 | ليسا هشام تليج | 1722195710 |
 
+## البنية العامة
+
+```text
+Browser ── React store (Vite :5173)
+   │  /api  /images  /hubs (WebSocket)
+   ▼
+Nginx :5169 ── least_conn for /api · ip_hash for /hubs
+   │
+   ├──► api-1 ─┐
+   ├──► api-2 ─┤   ASP.NET Core (.NET 10): Users · Products · Orders · Notifications
+   └──► api-3 ─┤
+               ├──► PostgreSQL :5432 (primary) ──streaming──► replica :5433 (reads)
+               ├──► Redis :6379 (cache · auth rate limit · SignalR backplane)
+               ├──► inventory-service :50051 (Node.js, gRPC) ──► schema inventory
+               └──► RabbitMQ: exchange orders.events (through the outbox)
+                       ├──► email.order-created ──► worker-1/2/3 ──► SMTP (Mailpit / Gmail)
+                       └──► realtime.order-events ──► API ──► SignalR ──► Browser
+
+Monitoring: Prometheus :9090 ──► Alertmanager :9093 ──► email (Mailpit)
+            Alloy (container logs) ──► Loki ──► Grafana :3000
+```
+
+| الجزء | التقنية | المكان |
+|---|---|---|
+| الـ API | ASP.NET Core على ‎.NET 10. أربع وحدات (Users، Products، Orders، Notifications) لا تعتمد إحداها على الأخرى، وتتواصل عبر عقود MediatR المشتركة | `src/Host`، `src/Modules`، `src/Shared` |
+| خدمة المخزون | Node.js مع gRPC، وعقد مشترك بين الطرفين | `inventory-service`، `Protos/inventory.proto` |
+| عامل البريد | عملية ‎.NET مستقلة عن الـ API | `src/Workers/EmailWorker` |
+| الواجهة | React 19 مع Vite | `frontend/ecommerce-store` |
+| البيانات | PostgreSQL 16 (رئيسية ونسخة قراءة)، وRedis 7 | `docker/postgres` |
+| الرسائل والتحديث اللحظي | RabbitMQ 4، وSignalR | `src/Shared/Messaging`، `src/Modules/Notifications/Realtime` |
+| توزيع الأحمال والتشغيل | Nginx 1.27، وDocker Compose | `docker/nginx`، `docker-compose.yml` |
+| المراقبة | OpenTelemetry، وPrometheus، وAlertmanager، وGrafana، وLoki، وAlloy | `docker/prometheus`، `docker/alertmanager`، `docker/grafana`، `docker/alloy` |
+| الاختبارات | سكربتات Node وk6 | `tests/` |
+
 ## التشغيل
 
 يُضاف بعد اختيار اللغة والإطار. سيعمل المشروع كاملاً باستخدام Docker بأمر واحد:
