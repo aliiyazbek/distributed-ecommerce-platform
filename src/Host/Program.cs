@@ -13,6 +13,7 @@ using Modules.Orders;
 using Modules.Notifications;
 using Shared;
 using Modules.Users.Interfaces;
+using Microsoft.OpenApi;
 using OpenTelemetry.Metrics;
 using Shared.Caching;
 using Shared.Data;
@@ -44,7 +45,20 @@ builder.Services.AddDbContext<UsersDbContext>(options =>
 // 2. Swagger & Controllers
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Description = "Paste the token returned by POST /api/users/login"
+    });
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+    });
+});
 
 // 3. Unified Error Handling (Requirement 1)
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
