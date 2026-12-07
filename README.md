@@ -240,21 +240,13 @@ npm run dev
 
 ### التشغيل
 
-```bash
-docker compose up -d        # تشمل الآن rabbitmq (لوحة التحكم: http://localhost:15672 ، المستخدم ecommerce / ecommerce_password)
+ضمن خطوات [التشغيل](#التشغيل) أعلاه: الـ API ينشر الأحداث، والعمّال الثلاثة `worker-1` و`worker-2` و`worker-3` يستهلكونها من الطابور نفسه، وجدول `email."ProcessedMessages"` يُنشأ بتهجير `EmailWorkerDbContext`. لوحة RabbitMQ على http://localhost:15672 (المستخدم `ecommerce` / `ecommerce_password`).
 
-# الجداول الجديدة (مرة واحدة)
-dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
-dotnet ef database update --project src/Workers/EmailWorker --context EmailWorkerDbContext
-
-node inventory-service/server.js
-dotnet run --project src/Host
-dotnet run --project src/Workers/EmailWorker     # عامل البريد: عملية مستقلة
-```
-
-افتراضياً يرسل العامل إلى **Mailpit** (صندوق بريد محلي للتجربة: http://localhost:8025)، فلا تُرسل رسائل حقيقية أثناء التطوير.
+افتراضياً يرسل العمّال إلى **Mailpit** (صندوق بريد محلي للتجربة: http://localhost:8025)، فلا تُرسل رسائل حقيقية أثناء التطوير.
 
 ### الإرسال الحقيقي عبر Gmail
+
+العمّال داخل Docker يأخذون إعدادات البريد من `docker-compose.yml` (Mailpit). للإرسال الحقيقي أوقفهم (`docker compose stop worker-1 worker-2 worker-3`)، واضبط الإعدادات التالية، ثم شغّل العامل محلياً من `src/Workers/EmailWorker` بالأمر `dotnet run` (يقرأ user-secrets في بيئة Development):
 
 1. فعّل التحقق بخطوتين في حساب Google، ثم أنشئ «كلمة مرور تطبيق» (App Password): https://myaccount.google.com/apppasswords
 2. خزّن الإعدادات في **user-secrets** (خارج المستودع، لا تُرفع إلى GitHub أبداً):
@@ -277,19 +269,20 @@ dotnet user-secrets set "Email:Password" "<app password>"
 
 **1. إيقاف العامل لا يضيّع أي بريد**
 
-1. أوقف العامل (`Ctrl+C`).
+1. أوقف العمّال: `docker compose stop worker-1 worker-2 worker-3`.
 2. أنشئ طلبين أو ثلاثة من المتجر. الـ API يرد فوراً `201`.
 3. في لوحة RabbitMQ ← **Queues**: الطابور `email.order-created` يحتوي الرسائل تنتظر.
-4. شغّل العامل: تُرسل كل الرسائل ويصبح الطابور فارغاً.
+4. شغّل العمّال: `docker compose start worker-1 worker-2 worker-3`، فتُرسل كل الرسائل ويصبح الطابور فارغاً.
 
 **2. إعادة المحاولة ثم طابور الرسائل الميتة (DLQ)**
 
 ```bash
+docker compose stop worker-1 worker-2 worker-3
 cd src/Workers/EmailWorker
 Email__SimulateFailure=true dotnet run       # كل إرسال يفشل فشلاً مؤقتاً
 ```
 
-أنشئ طلباً وراقب السجل: `attempt 1/3` ← انتظار 10 ثوانٍ ← `attempt 2/3` ← `attempt 3/3` ← `Moving to the DLQ`. في لوحة RabbitMQ تظهر الرسالة في `email.order-created.dlq`، ومن **Get messages** تظهر الترويسات `x-failure-reason` و`x-failed-attempts`. بديل واقعي: أوقف Mailpit (`docker compose stop mailpit`) بدل المفتاح.
+أنشئ طلباً وراقب السجل: `attempt 1/3` ← انتظار 10 ثوانٍ ← `attempt 2/3` ← `attempt 3/3` ← `Moving to the DLQ`. في لوحة RabbitMQ تظهر الرسالة في `email.order-created.dlq`، ومن **Get messages** تظهر الترويسات `x-failure-reason` و`x-failed-attempts`. بديل واقعي دون عامل محلي: أوقف Mailpit (`docker compose stop mailpit`) فيفشل إرسال العمّال في Docker فشلاً مؤقتاً. بعد العرض: `docker compose start mailpit worker-1 worker-2 worker-3`.
 
 **3. توقّف RabbitMQ نفسه**
 
@@ -346,13 +339,7 @@ exchange: orders.events ──order.created / order.status-changed──► queu
 
 ### التشغيل
 
-نفس خطوات القسم السابق، مع تثبيت الحزمة الجديدة في الواجهة مرة واحدة:
-
-```bash
-cd frontend/ecommerce-store
-npm install
-npm run dev      # يمرّر /hubs إلى الـ API مع دعم WebSocket
-```
+ضمن خطوات [التشغيل](#التشغيل) أعلاه: الواجهة (`npm run dev`) تمرّر `/hubs` إلى Nginx مع دعم WebSocket، وNginx يُبقي كل متصفح على نسخة واحدة (`ip_hash`)، وRedis Backplane يوصل الأحداث بين النسخ الثلاث (المتطلب الخامس).
 
 ### سيناريو العرض (المناقشة)
 
@@ -370,7 +357,7 @@ curl -i -X POST "http://localhost:5169/hubs/admin-orders/negotiate?negotiateVers
 curl -i -X POST "http://localhost:5169/hubs/orders/negotiate?negotiateVersion=1&access_token=<توكن مسؤول>"          # 403: قناة الزبائن فقط
 ```
 
-**4. داخل RabbitMQ:** في لوحة RabbitMQ يظهر الطابور `realtime.order-events`، واتصال باسم `api-realtime`.
+**4. داخل RabbitMQ:** في لوحة RabbitMQ يظهر الطابور `realtime.order-events`، واتصال باسم `api-realtime` من كل نسخة API.
 
 ## طريقة العمل
 
@@ -400,7 +387,7 @@ dotnet ef migrations script --idempotent --project src/Workers/EmailWorker --con
 docker exec -i distributed-ecommerce-platform-postgres-1 psql -U ecommerce_user -d ecommerce_db < email.sql
 ```
 
-2. تشغيل جميع الحاويات (14 حاوية) عبر Docker Compose:
+2. تشغيل جميع الحاويات عبر Docker Compose (14 حاوية لهذا المتطلب، و19 مع أدوات المراقبة من المتطلب السادس):
 
 ```bash
 docker compose up -d --build
@@ -488,7 +475,7 @@ rabbitmq :15692 ─────────┘        ▼
 
 ### 2. التشغيل
 
-1. تطبيق التهجير الجديد (عمود `CorrelationId` في جدول `orders."OutboxMessages"`):
+1. على قاعدة بيانات موجودة من قبل يكفي تطبيق التهجير الجديد (عمود `CorrelationId` في جدول `orders."OutboxMessages"`). على قاعدة جديدة اتبع خطوات [التشغيل](#التشغيل) أعلاه:
 
 ```bash
 dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
