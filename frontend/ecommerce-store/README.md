@@ -4,42 +4,7 @@ React and Vite app for the e-commerce platform. It talks to the backend through 
 
 ## Run it
 
-From the repository root, start the database, create the inventory database and apply the migrations once:
-
-```sh
-docker compose up -d
-docker compose exec postgres psql -U ecommerce_user -d postgres -c "CREATE DATABASE inventory_db"
-dotnet ef database update --project src/Modules/Users --startup-project src/Host --context UsersDbContext
-dotnet ef database update --project src/Modules/Products --startup-project src/Host --context ProductsDbContext
-dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
-```
-
-Create `inventory-service/.env`:
-
-```sh
-DB_USER=ecommerce_user
-DB_PASSWORD=ecommerce_password
-DB_HOST=127.0.0.1
-DB_PORT=5432
-DB_NAME=inventory_db
-GRPC_PORT=50051
-```
-
-Start the inventory service:
-
-```sh
-cd inventory-service
-npm install
-node server.js
-```
-
-Start the API:
-
-```sh
-dotnet run --project src/Host --launch-profile http
-```
-
-Then start the frontend:
+The backend runs with Docker Compose from the repository root. Follow the run guide in the root [README](../../README.md) (migrations, `docker compose up -d --build` and the test accounts), then start the store:
 
 ```sh
 cd frontend/ecommerce-store
@@ -47,9 +12,9 @@ npm install
 npm run dev
 ```
 
-The site opens on http://localhost:5173 and calls the API on http://localhost:5169. The API reaches the inventory service on port 50051.
+The site opens on http://localhost:5173. Vite forwards `/api`, `/images` and `/hubs` (WebSocket) to Nginx on http://localhost:5169, which spreads them over the three API instances.
 
-New accounts are customers. To make an admin, set `RoleId` to `1` for that user in `users."Users"`.
+New accounts are customers. `node tests/test-5/prepare.mjs`, run from the repository root, creates the admin `rt.admin@test.local` with the password `RtTest123`. To make another account an admin, set `RoleId` to `1` for that user in `users."Users"`.
 
 ## Scripts
 

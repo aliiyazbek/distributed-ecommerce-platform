@@ -12,31 +12,189 @@
 
 ## المتطلبات
 
-| # | المتطلب | الحالة |
-|---|---|---|
-| 1 | تصميم الواجهات البرمجية والأمان (API Design & Security) | قيد العمل |
-| 2 | التواصل بين الخدمات (gRPC) | لم يبدأ |
-| 3 | الأداء والتخزين المؤقت | لم يبدأ |
-| 4 | المعالجة غير المتزامنة واللحظية | منجز (الطوابير وعامل البريد، والتحديثات اللحظية مع الصلاحيات) |
-| 5 | التوسع وتوزيع الأحمال | لم يبدأ |
-| 6 | المراقبة وتتبع الأعطال | منجز (Prometheus وGrafana والتنبيهات وسجلات JSON مع معرّف التتبّع وحماية البيانات) |
+| # | المتطلب | الحالة | ما أُنجز |
+|---|---|---|---|
+| 1 | [تصميم الواجهات البرمجية والأمان (API Design & Security)](#المتطلب-الأول-تصميم-الواجهات-البرمجية-والأمان-api-design--security) | منجز | واجهات REST بإصدارات، وتوكن JWT مع الأدوار، والتحقق من المدخلات، ومعالجة موحّدة للأخطاء، وتحديد معدل محاولات الدخول |
+| 2 | [التواصل بين الخدمات (gRPC)](#المتطلب-الثاني-التواصل-بين-الخدمات-grpc) | منجز | خدمة مخزون مستقلة بـ Node.js، وحجز بنود الطلب كلها أو لا شيء باستدعاء واحد، مع مهلات وتعويض عند الفشل |
+| 3 | [الأداء والتخزين المؤقت](#المتطلب-الثالث-الأداء-والتخزين-المؤقت-performance--caching) | منجز | Redis وETag، وفهارس، واستدعاءات مجمّعة بدل N+1، ونسخة قراءة يرى فيها المستخدم ما كتبه فوراً |
+| 4 | المعالجة غير المتزامنة واللحظية | منجز | [الطوابير وعامل البريد](#المتطلب-الرابع-الطوابير-غير-المتزامنة-وعامل-البريد)، و[التحديثات اللحظية مع الصلاحيات](#المتطلب-الرابع-التحديثات-اللحظية-والصلاحيات) |
+| 5 | [التوسع وتوزيع الأحمال](#المتطلب-الخامس-التوسّع-وتوزيع-الأحمال-scalability--load-distribution) | منجز | 3 نسخ API خلف Nginx، و3 عمّال بريد، والاستمرارية عند توقف نسخة، وإصلاح المشاكل الخفية |
+| 6 | [المراقبة وتتبع الأعطال](#المتطلب-السادس-المراقبة-وتتبع-الأعطال-monitoring--observability) | منجز | Prometheus وGrafana والتنبيهات بالبريد، وسجلات JSON مع معرّف التتبّع، وحماية البيانات |
 
 ## الفريق
 
-| الاسم | حساب GitHub |
+| الاسم | الرقم الجامعي |
 |---|---|
-| | |
-| | |
-| | |
-| | |
+| علي أحمد يزبك | 1721123302 |
+| نادر رشيد الرشيد | 1723236721 |
+| مجد عبدالله سليط | 1721147216 |
+| لانا أحمد السعدي | 1722194894 |
+| ليسا هشام تليج | 1722195710 |
+
+## طريقة العمل
+
+- الفرع `main` محمي، ولا يُكتب عليه مباشرة.
+- كل تعديل يكون في فرع مستقل (مثلاً `feature/auth`)، ثم يُفتح Pull Request يراجعه زميل قبل الدمج.
+- لكل عضو Pull Request واحد على الأقل في كل متطلب.
+
+## البنية العامة
+
+```text
+Browser ── React store (Vite :5173)
+   │  /api  /images  /hubs (WebSocket)
+   ▼
+Nginx :5169 ── least_conn for /api · ip_hash for /hubs
+   │
+   ├──► api-1 ─┐
+   ├──► api-2 ─┤   ASP.NET Core (.NET 10): Users · Products · Orders · Notifications
+   └──► api-3 ─┤
+               ├──► PostgreSQL :5432 (primary) ──streaming──► replica :5433 (reads)
+               ├──► Redis :6379 (cache · auth rate limit · SignalR backplane)
+               ├──► inventory-service :50051 (Node.js, gRPC) ──► schema inventory
+               └──► RabbitMQ: exchange orders.events (through the outbox)
+                       ├──► email.order-created ──► worker-1/2/3 ──► SMTP (Mailpit / Gmail)
+                       └──► realtime.order-events ──► API ──► SignalR ──► Browser
+
+Monitoring: Prometheus :9090 ──► Alertmanager :9093 ──► email (Mailpit)
+            Alloy (container logs) ──► Loki ──► Grafana :3000
+```
+
+| الجزء | التقنية | المكان |
+|---|---|---|
+| الـ API | ASP.NET Core على ‎.NET 10. أربع وحدات (Users، Products، Orders، Notifications) لا تعتمد إحداها على الأخرى، وتتواصل عبر عقود MediatR المشتركة | `src/Host`، `src/Modules`، `src/Shared` |
+| خدمة المخزون | Node.js مع gRPC، وعقد مشترك بين الطرفين | `inventory-service`، `Protos/inventory.proto` |
+| عامل البريد | عملية ‎.NET مستقلة عن الـ API | `src/Workers/EmailWorker` |
+| الواجهة | React 19 مع Vite | `frontend/ecommerce-store` |
+| البيانات | PostgreSQL 16 (رئيسية ونسخة قراءة)، وRedis 7 | `docker/postgres` |
+| الرسائل والتحديث اللحظي | RabbitMQ 4، وSignalR | `src/Shared/Messaging`، `src/Modules/Notifications/Realtime` |
+| توزيع الأحمال والتشغيل | Nginx 1.27، وDocker Compose | `docker/nginx`، `docker-compose.yml` |
+| المراقبة | OpenTelemetry، وPrometheus، وAlertmanager، وGrafana، وLoki، وAlloy | `docker/prometheus`، `docker/alertmanager`، `docker/grafana`، `docker/alloy` |
+| الاختبارات | سكربتات Node وk6 | `tests/` |
 
 ## التشغيل
 
-يُضاف بعد اختيار اللغة والإطار. سيعمل المشروع كاملاً باستخدام Docker بأمر واحد:
+**المتطلبات على الجهاز:** Docker Desktop، و‎.NET 10 SDK مع أداة `dotnet-ef` لتطبيق التهجيرات (`dotnet tool install --global dotnet-ef`)، وNode.js 22 أو أحدث للواجهة وسكربتات الاختبار.
+
+**1. قاعدة البيانات والتهجيرات (مرة واحدة على قاعدة بيانات جديدة).** لا تُطبَّق التهجيرات تلقائياً عند تشغيل الـ API:
 
 ```bash
-docker compose up
+docker compose up -d --wait postgres
+dotnet ef database update --project src/Modules/Users --startup-project src/Host --context UsersDbContext
+dotnet ef database update --project src/Modules/Products --startup-project src/Host --context ProductsDbContext
+dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
+dotnet ef database update --project src/Workers/EmailWorker --context EmailWorkerDbContext
 ```
+
+> إذا كان على الجهاز PostgreSQL مثبّت محلياً على المنفذ `5432` فأوقفه قبل هذه الخطوة، وإلا وصلت التهجيرات إليه بدل حاوية Docker. البديل: تنفيذ التهجيرات بسكربت SQL داخل الحاوية كما في [المتطلب الخامس](#1-التشغيل-وتطبيق-التهجير-migrations).
+
+**2. تشغيل النظام كاملاً (19 حاوية):**
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+**3. حسابات التجربة:**
+
+```bash
+node tests/test-5/prepare.mjs
+```
+
+ينتظر السكربت جاهزية الـ API وخدمة المخزون، ثم ينشئ ثلاثة حسابات كلمة مرورها `RtTest123`: الزبونان `rt.customer@test.local` و`rt.customer2@test.local`، والمسؤول `rt.admin@test.local`، ويضبط مخزون المنتجات الموجودة على 100. على قاعدة بيانات جديدة يضيف المسؤول المنتجات من صفحة **Add product** في المتجر (الاسم والسعر والتصنيف والكمية والصورة).
+
+كل حساب يُنشأ من المتجر يكون زبوناً (Customer). لجعل حساب ما مسؤولاً:
+
+```bash
+docker compose exec -T postgres psql -U ecommerce_user -d ecommerce_db -c "UPDATE users.\"Users\" SET \"RoleId\" = 1 WHERE \"Email\" = 'you@example.com';"
+```
+
+**4. الواجهة:**
+
+```bash
+cd frontend/ecommerce-store
+npm install
+npm run dev
+```
+
+| الخدمة | العنوان |
+|---|---|
+| المتجر | http://localhost:5173 |
+| الـ API عبر Nginx (التوثيق التفاعلي Swagger على `/swagger`) | http://localhost:5169 |
+| RabbitMQ (`ecommerce` / `ecommerce_password`) | http://localhost:15672 |
+| Mailpit (بريد تأكيد الطلبات والتنبيهات) | http://localhost:8025 |
+| Grafana (لوحة المراقبة) | http://127.0.0.1:3000 |
+| Prometheus | http://127.0.0.1:9090 |
+| Alertmanager | http://127.0.0.1:9093 |
+| pgAdmin (`admin@admin.com` / `admin`) | http://localhost:5050 |
+
+للتأكد من أن المراقبة تعمل: `node tests/test-6/stack-check.mjs`. لإيقاف النظام: `docker compose down` (تبقى البيانات في أحجام Docker).
+
+## المتطلب الأول: تصميم الواجهات البرمجية والأمان (API Design & Security)
+
+واجهات REST مقسّمة حسب الموارد، والإصدار جزء من المسار (`/api/v1/...`) عبر مكتبة Asp.Versioning، ويذكر الرد الإصدارات المدعومة في الترويسة `api-supported-versions`. التوثيق التفاعلي على http://localhost:5169/swagger: سجّل الدخول من `POST /api/users/login`، ثم اضغط **Authorize** والصق التوكن، واكتب `1` في حقل `version` لتجربة المسارات المحمية.
+
+### أهم المسارات
+
+| الطريقة والمسار | من يستطيع | الوظيفة |
+|---|---|---|
+| `POST /api/users/register` | الجميع، مع تحديد المعدل | إنشاء حساب زبون |
+| `POST /api/users/login` | الجميع، مع تحديد المعدل | تسجيل الدخول وإرجاع توكن JWT |
+| `GET /api/v1/products?category=&page=&pageSize=` | أي مستخدم مسجّل | قائمة المنتجات مع الكمية المتوفرة من خدمة المخزون |
+| `GET /api/v1/products/{id}` | أي مستخدم مسجّل | تفاصيل منتج |
+| `POST /api/v1/products/CreateProduct` | المسؤول | إضافة منتج مع صورته (`multipart/form-data`) |
+| `PUT /api/v1/products/{id}` | المسؤول | تعديل منتج |
+| `POST /api/v1/orders` | الزبون | إنشاء طلب |
+| `GET /api/v1/orders?page=&pageSize=` | أي مستخدم مسجّل | طلبات الزبون نفسه، وكل الطلبات للمسؤول |
+| `GET /api/v1/orders/{id}` | صاحب الطلب أو المسؤول | تفاصيل طلب، و`403` لغير صاحبه |
+| `PATCH /api/v1/orders/{id}/status` | المسؤول | تغيير حالة الطلب |
+
+### الأمان
+
+| الجانب | التطبيق | المكان |
+|---|---|---|
+| كلمات المرور | تُخزَّن بعد تجزئتها (hash) بـ BCrypt، ولا تُخزَّن كنص صريح | `src/Modules/Users/Services/AuthService.cs` |
+| الهوية | توكن JWT موقّع (HS256) صالح لساعتين، يحمل هوية المستخدم وبريده ودوره، ويُرفض فور انتهاء صلاحيته (`ClockSkew = 0`) | `AuthService.cs`، `src/Host/Program.cs` |
+| الصلاحيات | دوران: `Admin` و`Customer` عبر `[Authorize(Roles = ...)]`، وكل حساب جديد زبون | `src/Modules/*/Controllers` |
+| التحقق من المدخلات | FluentValidation: صيغة البريد، وكلمة مرور من 6 أحرف على الأقل فيها حرف كبير ورقم، وسعر أكبر من صفر، وصورة إلزامية للمنتج، وطلب غير فارغ بكميات موجبة دون تكرار منتج، وحدود الترقيم (`pageSize` من 1 إلى 100). الخطأ يعيد `400` مع السبب | `src/Modules/*/Validators`، والمتحكمات |
+| معالجة الأخطاء | معالج موحّد: أي خطأ غير متوقع يعود `500` بصيغة `ProblemDetails` دون تفاصيل داخلية، ومعه `correlationId` للوصول إلى سطر الخطأ في السجلات | `src/Shared/GlobalExceptionHandler.cs` |
+| تحديد المعدل | 5 طلبات كل 10 ثوانٍ لكل عنوان IP على تسجيل الدخول وإنشاء الحساب، ثم `429` مع `Retry-After`. العدّاد مشترك بين النسخ الثلاث في Redis، ومعه حدّ محلي في كل نسخة يحمي الدخول إذا تعطّل Redis | `src/Shared/Http/RedisAuthRateLimiterMiddleware.cs`، `Program.cs` |
+| ترويسات الأمان | `X-Content-Type-Options: nosniff`، و`X-Frame-Options: DENY`، و`X-XSS-Protection` | `Program.cs` |
+
+## المتطلب الثاني: التواصل بين الخدمات (gRPC)
+
+المخزون خدمة مستقلة مكتوبة بـ Node.js (`inventory-service/server.js`)، تملك جدولي `inventory.stock` و`inventory.reservations` وتنشئهما عند التشغيل، ولا يصل إليهما الـ API إلا عبر gRPC على المنفذ `50051`. العقد المشترك هو `Protos/inventory.proto`: يولّد منه مشروع ‎.NET كود العميل عند البناء (`Grpc.Tools`)، وتقرؤه خدمة Node عند التشغيل.
+
+| الدالة | من يستدعيها | ماذا تفعل |
+|---|---|---|
+| `InitializeStock` | Products عند إضافة منتج | إنشاء رصيد المنتج |
+| `CheckQuantity` | Products في صفحة المنتج | كمية منتج واحد |
+| `CheckQuantities` | Products في قائمة المنتجات | كميات الصفحة كلها باستدعاء واحد |
+| `ReserveItems` | Orders عند إنشاء طلب | حجز كل بنود الطلب في معاملة واحدة: كلها أو لا شيء |
+| `ReleaseOrder` | Orders عند الفشل بعد الحجز | إرجاع كل ما حُجز للطلب، وتكرار الاستدعاء آمن |
+
+| الحالة | ما يحدث |
+|---|---|
+| طلبان في اللحظة نفسها على المنتج نفسه | تُقفل صفوف المخزون (`FOR UPDATE`) بترتيب ثابت حسب `product_id`، فلا يُباع أكثر من المتوفر ولا يحدث deadlock |
+| مخزون غير كافٍ أو منتج غير موجود | ليس خطأ gRPC: يعود `Success = false` مع التفاصيل (`Shortages`، `MissingProductIds`)، ويرد الـ API بـ `400` ورسالة مثل `Insufficient stock for '<name>'. Requested: X, Available: Y.` |
+| خدمة المخزون بطيئة أو متوقفة | لكل استدعاء مهلة: ثانيتان للكتابة وثانية للقراءة. في القراءة تظهر الكمية `0` بدل فشل الصفحة، وفي إنشاء الطلب يُرفض الطلب برسالة واضحة |
+| انتهاء المهلة أثناء الحجز، أو فشل حفظ الطلب بعده | تعويض (Saga): يُستدعى `ReleaseOrder` فيعود المخزون، لأن الحجز قد يكون تمّ رغم انتهاء المهلة |
+| تكرار الحجز للطلب نفسه | رقم الطلب مفتاح لمنع التكرار: الحجز الثاني يعيد `Already reserved` دون خصم جديد |
+| فشل `InitializeStock` عند إضافة منتج | يُحذف المنتج حتى لا يبقى منتج بلا مخزون |
+
+## المتطلب الثالث: الأداء والتخزين المؤقت (Performance & Caching)
+
+| التحسين | التطبيق | المكان |
+|---|---|---|
+| التخزين المؤقت في Redis | Cache-aside على شكل Decorator حول مستودع المنتجات: المنتج (`product:{id}`) لمدة 300 ثانية، وصفحات القائمة لمدة 60 ثانية مع رقم إصدار في المفتاح. كل كتابة تحذف مفتاح المنتج وتغيّر رقم الإصدار، فلا تظهر بيانات قديمة. الكمية لا تُخزَّن أبداً لأنها تُقرأ حيّة من المخزون، وأسعار الطلبات تُقرأ من قاعدة البيانات مباشرة | `src/Modules/Products/Decorators/CachingProductRepositoryDecorator.cs` |
+| تعطّل Redis | القراءة من قاعدة البيانات مباشرة، وتجاوز Redis لمدة 30 ثانية (Circuit Breaker) بدل انتظاره في كل طلب | `src/Shared/Caching/CacheCircuitBreaker.cs` |
+| ETag | بصمة SHA-256 للرد، وإذا أرسل العميل `If-None-Match` بالبصمة نفسها يعود `304` دون جسم | `src/Shared/Http/ETagFilter.cs` |
+| الفهارس | فهارس لترتيب قوائم المنتجات والطلبات وترقيمها، منها فهرس على `lower("Category")` لتصفية التصنيف، وفهرس فريد على البريد | تهجيرات `AddProductListIndexes` و`AddOrderListIndexes` و`AddUniqueUserEmailIndex` |
+| إزالة N+1 بين الخدمات | استدعاء gRPC واحد لكميات الصفحة كلها (`CheckQuantities`)، وواحد لحجز الطلب كله (`ReserveItems`)، بدل استدعاء لكل منتج | `src/Modules/Products/Services/ProductService.cs`، `src/Modules/Orders/Services/OrderService.cs` |
+| نسخة القراءة (Read Replica) | `postgres-replica` تتبع الرئيسية عبر streaming replication. تذهب القراءة إليها فقط إذا كانت قد طبّقت آخر كتابة يجب أن يراها القارئ (موقع WAL يُحفظ في Redis بعد كل كتابة)، وإلا فإلى الرئيسية، فيرى المستخدم ما كتبه فوراً (read-your-writes). تسجيل الدخول والكتابات وأسعار الطلبات دائماً على الرئيسية | `src/Shared/Data/ReadRouter.cs`، `src/Shared/Data/WritePositionInterceptor.cs` |
+
+**كيف يظهر ذلك في الردود:** الترويسة `X-Cache: HIT | MISS | BYPASS` نتيجة الكاش، و`X-Db-Read: REPLICA | PRIMARY` مصدر القراءة، و`ETag` مع `304` عند تكرار الطلب نفسه.
+
+للمقارنة قبل التحسين وبعده يمكن تعطيل الكاش بالمتغير `Caching__Enabled=false`، ونسخة القراءة بـ `ReadReplica__Enabled=false`. تفاصيل التصميم في [docs/performance-testing.md](docs/performance-testing.md) و[docs/database-index-changes.pdf](docs/database-index-changes.pdf) و[docs/caching-refactor-steps-4-6.pdf](docs/caching-refactor-steps-4-6.pdf).
 
 ## المتطلب الرابع: الطوابير غير المتزامنة وعامل البريد
 
@@ -88,21 +246,13 @@ docker compose up
 
 ### التشغيل
 
-```bash
-docker compose up -d        # تشمل الآن rabbitmq (لوحة التحكم: http://localhost:15672 ، المستخدم ecommerce / ecommerce_password)
+ضمن خطوات [التشغيل](#التشغيل) أعلاه: الـ API ينشر الأحداث، والعمّال الثلاثة `worker-1` و`worker-2` و`worker-3` يستهلكونها من الطابور نفسه، وجدول `email."ProcessedMessages"` يُنشأ بتهجير `EmailWorkerDbContext`. لوحة RabbitMQ على http://localhost:15672 (المستخدم `ecommerce` / `ecommerce_password`).
 
-# الجداول الجديدة (مرة واحدة)
-dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
-dotnet ef database update --project src/Workers/EmailWorker --context EmailWorkerDbContext
-
-node inventory-service/server.js
-dotnet run --project src/Host
-dotnet run --project src/Workers/EmailWorker     # عامل البريد: عملية مستقلة
-```
-
-افتراضياً يرسل العامل إلى **Mailpit** (صندوق بريد محلي للتجربة: http://localhost:8025)، فلا تُرسل رسائل حقيقية أثناء التطوير.
+افتراضياً يرسل العمّال إلى **Mailpit** (صندوق بريد محلي للتجربة: http://localhost:8025)، فلا تُرسل رسائل حقيقية أثناء التطوير.
 
 ### الإرسال الحقيقي عبر Gmail
+
+العمّال داخل Docker يأخذون إعدادات البريد من `docker-compose.yml` (Mailpit). للإرسال الحقيقي أوقفهم (`docker compose stop worker-1 worker-2 worker-3`)، واضبط الإعدادات التالية، ثم شغّل العامل محلياً من `src/Workers/EmailWorker` بالأمر `dotnet run` (يقرأ user-secrets في بيئة Development):
 
 1. فعّل التحقق بخطوتين في حساب Google، ثم أنشئ «كلمة مرور تطبيق» (App Password): https://myaccount.google.com/apppasswords
 2. خزّن الإعدادات في **user-secrets** (خارج المستودع، لا تُرفع إلى GitHub أبداً):
@@ -125,19 +275,20 @@ dotnet user-secrets set "Email:Password" "<app password>"
 
 **1. إيقاف العامل لا يضيّع أي بريد**
 
-1. أوقف العامل (`Ctrl+C`).
+1. أوقف العمّال: `docker compose stop worker-1 worker-2 worker-3`.
 2. أنشئ طلبين أو ثلاثة من المتجر. الـ API يرد فوراً `201`.
 3. في لوحة RabbitMQ ← **Queues**: الطابور `email.order-created` يحتوي الرسائل تنتظر.
-4. شغّل العامل: تُرسل كل الرسائل ويصبح الطابور فارغاً.
+4. شغّل العمّال: `docker compose start worker-1 worker-2 worker-3`، فتُرسل كل الرسائل ويصبح الطابور فارغاً.
 
 **2. إعادة المحاولة ثم طابور الرسائل الميتة (DLQ)**
 
 ```bash
+docker compose stop worker-1 worker-2 worker-3
 cd src/Workers/EmailWorker
 Email__SimulateFailure=true dotnet run       # كل إرسال يفشل فشلاً مؤقتاً
 ```
 
-أنشئ طلباً وراقب السجل: `attempt 1/3` ← انتظار 10 ثوانٍ ← `attempt 2/3` ← `attempt 3/3` ← `Moving to the DLQ`. في لوحة RabbitMQ تظهر الرسالة في `email.order-created.dlq`، ومن **Get messages** تظهر الترويسات `x-failure-reason` و`x-failed-attempts`. بديل واقعي: أوقف Mailpit (`docker compose stop mailpit`) بدل المفتاح.
+أنشئ طلباً وراقب السجل: `attempt 1/3` ← انتظار 10 ثوانٍ ← `attempt 2/3` ← `attempt 3/3` ← `Moving to the DLQ`. في لوحة RabbitMQ تظهر الرسالة في `email.order-created.dlq`، ومن **Get messages** تظهر الترويسات `x-failure-reason` و`x-failed-attempts`. بديل واقعي دون عامل محلي: أوقف Mailpit (`docker compose stop mailpit`) فيفشل إرسال العمّال في Docker فشلاً مؤقتاً. بعد العرض: `docker compose start mailpit worker-1 worker-2 worker-3`.
 
 **3. توقّف RabbitMQ نفسه**
 
@@ -194,13 +345,7 @@ exchange: orders.events ──order.created / order.status-changed──► queu
 
 ### التشغيل
 
-نفس خطوات القسم السابق، مع تثبيت الحزمة الجديدة في الواجهة مرة واحدة:
-
-```bash
-cd frontend/ecommerce-store
-npm install
-npm run dev      # يمرّر /hubs إلى الـ API مع دعم WebSocket
-```
+ضمن خطوات [التشغيل](#التشغيل) أعلاه: الواجهة (`npm run dev`) تمرّر `/hubs` إلى Nginx مع دعم WebSocket، وNginx يُبقي كل متصفح على نسخة واحدة (`ip_hash`)، وRedis Backplane يوصل الأحداث بين النسخ الثلاث (المتطلب الخامس).
 
 ### سيناريو العرض (المناقشة)
 
@@ -218,13 +363,7 @@ curl -i -X POST "http://localhost:5169/hubs/admin-orders/negotiate?negotiateVers
 curl -i -X POST "http://localhost:5169/hubs/orders/negotiate?negotiateVersion=1&access_token=<توكن مسؤول>"          # 403: قناة الزبائن فقط
 ```
 
-**4. داخل RabbitMQ:** في لوحة RabbitMQ يظهر الطابور `realtime.order-events`، واتصال باسم `api-realtime`.
-
-## طريقة العمل
-
-- الفرع `main` محمي، ولا يُكتب عليه مباشرة.
-- كل تعديل يكون في فرع مستقل (مثلاً `feature/auth`)، ثم يُفتح Pull Request يراجعه زميل قبل الدمج.
-- لكل عضو Pull Request واحد على الأقل في كل متطلب.
+**4. داخل RabbitMQ:** في لوحة RabbitMQ يظهر الطابور `realtime.order-events`، واتصال باسم `api-realtime` من كل نسخة API.
 
 ## المتطلب الخامس: التوسّع وتوزيع الأحمال (Scalability & Load Distribution)
 
@@ -248,7 +387,7 @@ dotnet ef migrations script --idempotent --project src/Workers/EmailWorker --con
 docker exec -i distributed-ecommerce-platform-postgres-1 psql -U ecommerce_user -d ecommerce_db < email.sql
 ```
 
-2. تشغيل جميع الحاويات (14 حاوية) عبر Docker Compose:
+2. تشغيل جميع الحاويات عبر Docker Compose (14 حاوية لهذا المتطلب، و19 مع أدوات المراقبة من المتطلب السادس):
 
 ```bash
 docker compose up -d --build
@@ -336,7 +475,7 @@ rabbitmq :15692 ─────────┘        ▼
 
 ### 2. التشغيل
 
-1. تطبيق التهجير الجديد (عمود `CorrelationId` في جدول `orders."OutboxMessages"`):
+1. على قاعدة بيانات موجودة من قبل يكفي تطبيق التهجير الجديد (عمود `CorrelationId` في جدول `orders."OutboxMessages"`). على قاعدة جديدة اتبع خطوات [التشغيل](#التشغيل) أعلاه:
 
 ```bash
 dotnet ef database update --project src/Modules/Orders --startup-project src/Host --context OrdersDbContext
