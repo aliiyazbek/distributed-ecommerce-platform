@@ -1,5 +1,6 @@
 using FluentValidation;
 using Modules.Products.Contracts;
+using Modules.Products.Validation;
 
 namespace Modules.Products.Validators;
 
@@ -16,6 +17,8 @@ public class CreateProductRequestValidator : AbstractValidator<CreateProductRequ
             .GreaterThanOrEqualTo(0)
             .WithMessage("Available quantity cannot be negative.");
             
-        RuleFor(x => x.Image).NotNull().WithMessage("A product image is required.");
+        RuleFor(x => x.Image).Cascade(CascadeMode.Stop)
+            .NotNull().WithMessage("A product image is required.")
+            .Must(image => ProductImage.IsValid(image!)).WithMessage(ProductImage.ValidationMessage);
     }
 }
