@@ -1,4 +1,6 @@
 using FluentValidation;
+using Microsoft.AspNetCore.Authorization;
+using Modules.Orders.Authorization;
 using FluentValidation.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -31,6 +33,7 @@ public static class OrdersModuleExtensions
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
 
         services.AddScoped<OrderService>();
+        services.AddSingleton<IAuthorizationHandler, OrderOwnerOrAdminHandler>();
 
         services.AddScoped<IOrderService>(provider =>
         {

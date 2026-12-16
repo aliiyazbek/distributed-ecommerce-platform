@@ -1,3 +1,4 @@
+using Shared.Results;
 using Grpc.Core;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +39,7 @@ public class OrderService : IOrderService
         _outboxSignal = outboxSignal;
     }
 
-    public async Task<(bool Success, OrderResponse? Data, string? Error)> CreateOrderAsync(Guid userId, string customerEmail, CreateOrderRequest request)
+    public async Task<Result<OrderResponse>> CreateOrderAsync(Guid userId, string customerEmail, CreateOrderRequest request)
     {
         var productIds = request.Items.Select(i => i.ProductId).ToList();
         var products = await _sender.Send(new GetProductsByIdsQuery(productIds));
@@ -48,7 +49,7 @@ public class OrderService : IOrderService
         foreach (var item in request.Items)
         {
             if (!productsById.TryGetValue(item.ProductId, out var product))
-                return (false, null, $"Product {item.ProductId} was not found.");
+                return Result<OrderResponse>.Failure(Error.NotFound($"Product {item.ProductId} was not found."));
         }
 
         // We pre-generate the order to establish the OrderId. 
@@ -74,14 +75,14 @@ public class OrderService : IOrderService
                 reserveRequest, deadline: DateTime.UtcNow.AddMilliseconds(2000));
 
             if (!reservation.Success)
-                return (false, null, DescribeReservationFailure(reservation, productsById));
+                return Result<OrderResponse>.Failure(Error.Conflict(DescribeReservationFailure(reservation, productsById)));
         }
-        catch (RpcException ex)
+        catch (RpcException)
         {
             // The call failed or timed out. A timeout can still have committed on the inventory side,
             // so release defensively; ReleaseOrder is idempotent and does nothing if nothing was reserved.
             await ReleaseReservationAsync(order.Id);
-            return (false, null, $"Inventory reservation failed: {ex.Status.Detail}");
+            return Result<OrderResponse>.Failure(Error.Unavailable("The inventory service is unavailable. Please try again later."));
         }
 
         // 3. CREATION PHASE: Saga Pattern Commit
@@ -108,10 +109,10 @@ public class OrderService : IOrderService
         {
             // Compensate: give the reserved stock back
             await ReleaseReservationAsync(order.Id);
-            return (false, null, "Failed to save order. Inventory reservation has been rolled back.");
+            throw; // Unexpected storage failures are logged and formatted as 500 by the global handler.
         }
 
-        return (true, MapToResponse(order), null);
+        return Result<OrderResponse>.Success(MapToResponse(order));
     }
 
     // Builds the error message for a rejected reservation. The "Insufficient stock for '<name>'. ...
@@ -150,7 +151,7 @@ public class OrderService : IOrderService
 
     // Reads go to the read replica when it already contains the caller's own writes
     // (the router adds the current user's scope), otherwise to the primary.
-    public async Task<(bool Success, OrderResponse? Data, string? Error)> GetOrderAsync(Guid orderId)
+    public async Task<Result<OrderResponse>> GetOrderAsync(Guid orderId)
     {
         var order = await _readRouter.ReadAsync<OrdersDbContext, Order?>(_dbContext, _readDbContext,
             (db, ct) => db.Orders
@@ -159,19 +160,18 @@ public class OrderService : IOrderService
                 .FirstOrDefaultAsync(o => o.Id == orderId, ct));
 
         if (order == null)
-            return (false, null, "Order not found.");
+            return Result<OrderResponse>.Failure(Error.NotFound("Order not found."));
 
-        return (true, MapToResponse(order), null);
+        return Result<OrderResponse>.Success(MapToResponse(order));
     }
 
-    public async Task<PaginatedOrdersResponse> GetOrdersAsync(
+    public async Task<Result<PaginatedOrdersResponse>> GetOrdersAsync(
         Guid? userId,
         int page = 1,
         int pageSize = 20)
     {
-        if (page < 1 || pageSize < 1 || pageSize > 100)
-            throw new ArgumentOutOfRangeException(
-                nameof(page), "Invalid pagination parameters.");
+        if (page < 1 || pageSize < 1 || pageSize > 100 || (long)(page - 1) * pageSize > int.MaxValue)
+            return Result<PaginatedOrdersResponse>.Failure(Error.Validation("Invalid pagination parameters."));
 
         var orders = await _readRouter.ReadAsync<OrdersDbContext, List<Order>>(_dbContext, _readDbContext,
             (db, ct) =>
@@ -191,25 +191,26 @@ public class OrderService : IOrderService
                     .ToListAsync(ct);
             });
 
-        return new PaginatedOrdersResponse(
+        return Result<PaginatedOrdersResponse>.Success(new PaginatedOrdersResponse(
             orders.Take(pageSize).Select(MapToResponse).ToList(),
-            orders.Count > pageSize);
+            orders.Count > pageSize));
     }
-    public async Task<(bool Success, OrderResponse? Data, string? Error)> UpdateOrderStatusAsync(Guid orderId, UpdateOrderStatusRequest request)
+    public async Task<Result<OrderResponse>> UpdateOrderStatusAsync(Guid orderId, UpdateOrderStatusRequest request)
     {
         var order = await _dbContext.Orders
             .Include(o => o.Items)
             .FirstOrDefaultAsync(o => o.Id == orderId);
 
         if (order == null)
-            return (false, null, "Order not found.");
+            return Result<OrderResponse>.Failure(Error.NotFound("Order not found."));
 
         var oldStatus = order.Status;
-        var newStatus = Enum.Parse<OrderStatus>(request.Status, ignoreCase: true);
+        if (!Enum.TryParse<OrderStatus>(request.Status, ignoreCase: true, out var newStatus) || !Enum.IsDefined(newStatus))
+            return Result<OrderResponse>.Failure(Error.Validation("Invalid order status."));
 
         // Saving the same status again is not a change: no event.
         if (oldStatus == newStatus)
-            return (true, MapToResponse(order), null);
+            return Result<OrderResponse>.Success(MapToResponse(order));
 
         order.ChangeStatus(newStatus);
 
@@ -221,7 +222,7 @@ public class OrderService : IOrderService
         await _dbContext.SaveChangesAsync();
         _outboxSignal.Notify(); // publish now instead of waiting for the next poll
 
-        return (true, MapToResponse(order), null);
+        return Result<OrderResponse>.Success(MapToResponse(order));
     }
 
     private static OrderResponse MapToResponse(Order order) =>
