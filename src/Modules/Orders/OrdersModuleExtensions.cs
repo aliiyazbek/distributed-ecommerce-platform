@@ -11,7 +11,7 @@ using Modules.Orders.Interfaces;
 using Modules.Orders.Persistence;
 using Modules.Orders.Persistence.Outbox;
 using Modules.Orders.Services;
-using Modules.Orders.Integration.Protos;
+using Shared.Integration.Inventory.V1;
 using Shared.Data;
 using Shared.Messaging;
 
