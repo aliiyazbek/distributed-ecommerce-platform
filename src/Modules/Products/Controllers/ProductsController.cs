@@ -1,5 +1,5 @@
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization; // Added
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Modules.Products.Contracts;
 using Modules.Products.Interfaces;
@@ -23,11 +23,12 @@ public class ProductsController : BaseController
 
     [HttpPost]
     [HttpPost("CreateProduct")] // Compatibility alias for existing clients.
-    [Authorize(Roles = "Admin")] 
+    [Authorize(Roles = "Admin")]
     public async Task<IActionResult> CreateProduct([FromForm] CreateProductRequest request)
     {
         var response = await _productService.CreateProductAsync(request);
-        return response.IsSuccess ? CreatedAtAction(nameof(GetProduct), new { id = response.Value.Id }, response.Value)
+        return response.IsSuccess
+            ? CreatedAtAction(nameof(GetProduct), new { id = response.Value.Id }, response.Value)
             : ToActionResult(response);
     }
 
@@ -39,7 +40,8 @@ public class ProductsController : BaseController
         return ToActionResult(response);
     }
 
-    [HttpGet("{id}")]
+    [HttpGet("{id:guid}")]
+    [HttpHead("{id:guid}")]
     [ETag] // HTTP caching: ETag + 304 Not Modified
     public async Task<IActionResult> GetProduct(Guid id)
     {
@@ -48,6 +50,7 @@ public class ProductsController : BaseController
     }
 
     [HttpGet]
+    [HttpHead]
     [ETag]
     public async Task<IActionResult> GetProducts([FromQuery] string? category, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
     {
@@ -61,5 +64,4 @@ public class ProductsController : BaseController
         var response = await _productService.GetProductsAsync(category, page, pageSize);
         return ToActionResult(response);
     }
-
 }
