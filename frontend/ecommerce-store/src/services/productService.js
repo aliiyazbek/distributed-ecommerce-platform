@@ -20,5 +20,5 @@ export function createProduct({ name, description, price, category, stock, image
   body.append('Category', category)
   body.append('AvailableQuantity', stock)
   body.append('Image', image)
-  return request('/api/v1/products/CreateProduct', { method: 'POST', body, timeout: 30000 })
+  return request('/api/v1/products', { method: 'POST', body, timeout: 30000 })
 }

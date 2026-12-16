@@ -1,7 +1,7 @@
 import { API, wait } from './lib.mjs'
 
 const attempt = async xff => {
-  const res = await fetch(`${API}/api/users/login`, {
+  const res = await fetch(`${API}/api/v1/users/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(xff ? { 'X-Forwarded-For': xff } : {}) },
     body: JSON.stringify({ email: 'nobody@test.local', password: 'Wrong123' }),

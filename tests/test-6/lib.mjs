@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { P } from '../test-5/lib.mjs'
+import { P, problemMessage } from '../test-5/lib.mjs'
 
 export * from '../test-5/lib.mjs'
 
@@ -12,7 +12,10 @@ export const OUR_SERVICES = ['nginx', 'api-1', 'api-2', 'api-3', 'inventory-serv
 
 export const getJson = async (url, init) => {
   const res = await fetch(url, init)
-  if (!res.ok) throw new Error(`${url} -> ${res.status}`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(`${url} -> ${res.status}: ${problemMessage(body)}`)
+  }
   return res.json()
 }
 
