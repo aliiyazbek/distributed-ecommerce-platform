@@ -18,6 +18,19 @@ public static class NotificationsModuleExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        services.AddOptions<SmtpOptions>()
+            .Configure(options =>
+            {
+                configuration.GetSection("Email").Bind(options);
+                var security = configuration["Email:Security"];
+                if (security != null) options.EnableSsl = !security.Equals("None", StringComparison.OrdinalIgnoreCase);
+                configuration.GetSection("Smtp").Bind(options); // Legacy configuration alias.
+                options.ProductAnnouncementRecipient = configuration["Notifications:ProductAnnouncementRecipient"];
+                configuration.GetSection(SmtpOptions.SectionName).Bind(options);
+            })
+            .Validate(options => options.IsValid(), "Configure a valid SMTP host, port, sender, credentials and optional announcement recipient.")
+            .ValidateOnStart();
+
         services.AddScoped<NotificationService>();
 
         services.AddScoped<INotificationService>(provider =>
