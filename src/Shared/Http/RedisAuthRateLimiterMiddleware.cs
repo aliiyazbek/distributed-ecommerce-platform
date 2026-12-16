@@ -1,5 +1,6 @@
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
@@ -25,7 +26,7 @@ public sealed class RedisAuthRateLimiterMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!IsAuthRateLimitedEndpoint(context))
+        if (!IsAuthRateLimitedEndpoint(context.Request))
         {
             await next(context);
             return;
@@ -50,9 +51,18 @@ public sealed class RedisAuthRateLimiterMiddleware(
                 if (count > PermitLimit)
                 {
                     var retryAfterSeconds = (int)Math.Ceiling(ttlMs / 1000.0);
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                     context.Response.Headers.RetryAfter = retryAfterSeconds.ToString();
-                    await ApiProblem.WriteAsync(context, 429,
-                        detail: $"Rate limit exceeded ({PermitLimit} requests per {WindowMs / 1000}s). Retry after {retryAfterSeconds}s.");
+                    context.Response.ContentType = "application/problem+json";
+
+                    var problem = new ProblemDetails
+                    {
+                        Status = StatusCodes.Status429TooManyRequests,
+                        Title = "Too Many Requests",
+                        Detail = $"Rate limit exceeded ({PermitLimit} requests per {WindowMs / 1000}s). Retry after {retryAfterSeconds}s."
+                    };
+
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(problem));
                     return;
                 }
             }
@@ -65,19 +75,13 @@ public sealed class RedisAuthRateLimiterMiddleware(
         await next(context);
     }
 
-    private static bool IsAuthRateLimitedEndpoint(HttpContext context)
+    private static bool IsAuthRateLimitedEndpoint(HttpRequest request)
     {
-        var request = context.Request;
         if (!HttpMethods.IsPost(request.Method))
             return false;
 
-        // Resolved actions also cover equivalent API-version spellings.
-        var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-        if (action is { ControllerName: "Users", ActionName: "Login" or "Register" }) return true;
-
-        var path = (request.Path.Value ?? string.Empty).TrimEnd('/');
-        return new[] { "/api/users/login", "/api/users/register", "/api/v1/users/login", "/api/v1/users/register",
-            "/api/v1.0/users/login", "/api/v1.0/users/register" }
-            .Contains(path, StringComparer.OrdinalIgnoreCase);
+        var path = request.Path.Value ?? string.Empty;
+        return path.EndsWith("/api/users/login", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("/api/users/register", StringComparison.OrdinalIgnoreCase);
     }
 }
