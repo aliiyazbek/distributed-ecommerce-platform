@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { ApiError, request, setUnauthorizedHandler } from '../src/services/apiClient.js'
-import { authErrorMessage } from '../src/services/authService.js'
+import { authErrorMessage, login, register } from '../src/services/authService.js'
+import { createProduct } from '../src/services/productService.js'
 import { addLine, countItems, removeLine, setLineQuantity } from '../src/services/cartService.js'
 import { addNewOrder, applyStatusChange, formatMoney, getOrders, latestChange, lineTotal, orderFailure, orderStatuses, orderTotal, parseStockError, shortId, toOrder, withNewOrders } from '../src/services/orderService.js'
 import { toSession } from '../src/services/session.js'
@@ -68,6 +69,43 @@ test('turns failed responses into ApiError', async () => {
 
   globalThis.fetch = respond(429, null, null)
   await assert.rejects(request('/x'), error => error.status === 429)
+})
+
+test('reads ProblemDetails detail before title and preserves validation fields', async () => {
+  globalThis.fetch = respond(400, JSON.stringify({
+    type: 'about:blank', title: 'Validation failed', status: 400,
+    detail: 'A valid recipient is required.', instance: '/api/v1/notifications/send',
+    errors: { ToEmail: ['A valid recipient is required.'] },
+  }), 'application/problem+json')
+  await assert.rejects(request('/x'), error => error.message === 'A valid recipient is required.' && error.fields.ToEmail.length === 1)
+  globalThis.fetch = respond(403, '{"title":"Forbidden"}', 'application/problem+json')
+  await assert.rejects(request('/x'), error => error.status === 403 && error.message === 'Forbidden')
+})
+
+test('keeps canonical authentication and product creation routes', async () => {
+  const calls = []
+  globalThis.fetch = (path, options) => {
+    calls.push({ path, options })
+    return respond(200, '{}')()
+  }
+  await login({ email: 'customer@test.local', password: 'Pass1234' })
+  await register({ email: 'customer@test.local', password: 'Pass1234' })
+  await createProduct({ name: 'Lamp', description: 'Lamp', price: '1', category: 'Home', stock: '1', image: new Blob(['image']) })
+  assert.deepEqual(calls.map(call => call.path), ['/api/v1/users/login', '/api/v1/users/register', '/api/v1/products'])
+  assert.ok(calls.every(call => call.options.method === 'POST'))
+  assert.ok(calls[2].options.body instanceof FormData)
+})
+
+test('parses the shared error contract for every API error status', async () => {
+  for (const status of [400, 401, 403, 404, 409, 429, 500, 503]) {
+    globalThis.fetch = respond(status, JSON.stringify({
+      type: 'about:blank', title: 'Title', detail: 'Detail', status,
+      instance: '/x', correlationId: 'test-correlation',
+    }), 'application/problem+json')
+    await assert.rejects(request('/x'), error => error.status === status && error.message === 'Detail')
+  }
+  globalThis.fetch = respond(409, '{"message":"Legacy conflict"}')
+  await assert.rejects(request('/x'), error => error.message === 'Legacy conflict')
 })
 
 test('treats a dead server or a failed connection as unreachable', async () => {

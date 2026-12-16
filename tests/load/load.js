@@ -19,7 +19,7 @@ export const options = {
 }
 
 export function setup() {
-  const res = http.post(`${BASE}/api/users/login`, JSON.stringify({ email: 'rt.customer@test.local', password: 'RtTest123' }),
+  const res = http.post(`${BASE}/api/v1/users/login`, JSON.stringify({ email: 'rt.customer@test.local', password: 'RtTest123' }),
     { headers: { 'Content-Type': 'application/json' } })
   return { token: res.json('token') }
 }

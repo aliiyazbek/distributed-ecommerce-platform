@@ -21,7 +21,7 @@ export async function waitFor(check, what, seconds = 150) {
 
 async function authCall(path, email) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${API}/api/users/${path}`, {
+    const res = await fetch(`${API}/api/v1/users/${path}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: PASS }),
     })
     if (res.status !== 429 || attempt > 10) return res
@@ -29,7 +29,13 @@ async function authCall(path, email) {
   }
 }
 export const register = email => authCall('register', email)
-export const login = async email => (await authCall('login', email)).json()
+export const problemMessage = body => body?.detail ?? body?.title ?? body?.message ?? 'Request failed.'
+export const login = async email => {
+  const response = await authCall('login', email)
+  const body = await response.json()
+  if (!response.ok) throw new Error(`Login ${response.status}: ${problemMessage(body)}`)
+  return body
+}
 
 export const status = async (url, init) => (await fetch(url, init)).status
 export const negotiate = (hub, token) =>
