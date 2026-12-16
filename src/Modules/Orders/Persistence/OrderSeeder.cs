@@ -7,19 +7,19 @@ using NpgsqlTypes;
 namespace Modules.Orders.Persistence;
 
 // Bulk test data for performance testing (Requirement 3): fills orders."Orders" and orders."OrderItems"
-// so list queries and their indexes can be measured on a realistic table size.
-//
-// Uses PostgreSQL binary COPY instead of EF Core inserts: one round trip per table, no change tracking,
-// and no need to bypass the entities' private setters (CreatedAt must be spread over the past year for
-// the ORDER BY CreatedAt indexes to be exercised). Needs no extra NuGet packages.
+// via PostgreSQL binary COPY so list queries and composite indexes can be benchmarked on large tables.
 public static class OrderSeeder
 {
-    private static readonly OrderStatus[] Statuses = Enum.GetValues<OrderStatus>();
+    private const int Seed = 42;
+    private const int SecondsPerYear = 365 * 24 * 60 * 60;
+    private static readonly string[] StatusNames = Enum.GetNames<OrderStatus>();
 
     /// <summary>
-    /// Inserts <paramref name="orderCount"/> orders for <paramref name="customerId"/>, each with
-    /// <paramref name="itemsPerOrder"/> lines of the given product. Does nothing if any order exists.
-    /// Write to the primary context only (never the read replica); the replica picks the rows up by streaming.
+    /// Streams <paramref name="orderCount"/> orders (each with <paramref name="itemsPerOrder"/> lines)
+    /// into PostgreSQL using deterministic two-pass binary COPY, then runs ANALYZE so EXPLAIN plans
+    /// immediately use accurate row statistics.
+    /// Set <paramref name="otherCustomersCount"/> &gt; 0 to distribute orders across multiple users for
+    /// realistic (UserId, CreatedAt) index selectivity testing.
     /// </summary>
     public static async Task SeedOrdersAsync(
         OrdersDbContext context,
@@ -29,35 +29,18 @@ public static class OrderSeeder
         decimal unitPrice,
         int orderCount = 200_000,
         int itemsPerOrder = 2,
+        int otherCustomersCount = 0,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(orderCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(itemsPerOrder);
         ArgumentOutOfRangeException.ThrowIfNegative(unitPrice);
+        ArgumentOutOfRangeException.ThrowIfNegative(otherCustomersCount);
 
         if (await context.Orders.AnyAsync(cancellationToken)) return;
 
-        var random = new Random(42); // fixed seed: the same data set on every machine, so results are comparable
         var now = DateTime.UtcNow;
-
-        var orders = new List<SeedOrder>(orderCount);
-        var items = new List<SeedItem>(orderCount * itemsPerOrder);
-
-        for (var i = 0; i < orderCount; i++)
-        {
-            var orderId = Guid.NewGuid();
-            var createdAt = now.AddSeconds(-random.Next(0, 365 * 24 * 60 * 60));
-            var total = 0m;
-
-            for (var j = 0; j < itemsPerOrder; j++)
-            {
-                var quantity = random.Next(1, 6);
-                total += unitPrice * quantity;
-                items.Add(new SeedItem(Guid.NewGuid(), orderId, quantity, createdAt));
-            }
-
-            orders.Add(new SeedOrder(orderId, Statuses[random.Next(Statuses.Length)], total, createdAt));
-        }
+        var otherCustomerIds = CreateOtherCustomerIds(otherCustomersCount);
 
         var connection = (NpgsqlConnection)context.Database.GetDbConnection();
         var openedHere = connection.State != ConnectionState.Open;
@@ -67,41 +50,77 @@ public static class OrderSeeder
         {
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+            // Pass 1: stream Orders directly into COPY without buffering 600k structs in RAM
+            var ordersRng = new Random(Seed);
             await using (var writer = await connection.BeginBinaryImportAsync(
                 """COPY orders."Orders" ("Id", "UserId", "Status", "TotalPrice", "CreatedAt") FROM STDIN (FORMAT BINARY)""",
                 cancellationToken))
             {
-                foreach (var o in orders)
+                for (var i = 0; i < orderCount; i++)
                 {
+                    var orderId = NextGuid(ordersRng);
+                    var targetCustomerId = PickCustomerId(ordersRng, customerId, otherCustomerIds);
+                    var createdAt = now.AddSeconds(-ordersRng.Next(0, SecondsPerYear));
+                    var statusName = StatusNames[ordersRng.Next(StatusNames.Length)];
+                    var total = 0m;
+
+                    for (var j = 0; j < itemsPerOrder; j++)
+                    {
+                        _ = NextGuid(ordersRng); // advance RNG identically to Pass 2
+                        var quantity = ordersRng.Next(1, 6);
+                        total += unitPrice * quantity;
+                    }
+
                     await writer.StartRowAsync(cancellationToken);
-                    await writer.WriteAsync(o.Id, NpgsqlDbType.Uuid, cancellationToken);
-                    await writer.WriteAsync(customerId, NpgsqlDbType.Uuid, cancellationToken);
-                    await writer.WriteAsync(o.Status.ToString(), NpgsqlDbType.Varchar, cancellationToken); // stored as string (HasConversion<string>)
-                    await writer.WriteAsync(o.TotalPrice, NpgsqlDbType.Numeric, cancellationToken);
-                    await writer.WriteAsync(o.CreatedAt, NpgsqlDbType.TimestampTz, cancellationToken);
+                    await writer.WriteAsync(orderId, NpgsqlDbType.Uuid, cancellationToken);
+                    await writer.WriteAsync(targetCustomerId, NpgsqlDbType.Uuid, cancellationToken);
+                    await writer.WriteAsync(statusName, NpgsqlDbType.Varchar, cancellationToken);
+                    await writer.WriteAsync(total, NpgsqlDbType.Numeric, cancellationToken);
+                    await writer.WriteAsync(createdAt, NpgsqlDbType.TimestampTz, cancellationToken);
                 }
+
                 await writer.CompleteAsync(cancellationToken);
             }
 
+            // Pass 2: replay the identical RNG stream to write matching OrderItems rows
+            var itemsRng = new Random(Seed);
             await using (var writer = await connection.BeginBinaryImportAsync(
                 """COPY orders."OrderItems" ("Id", "OrderId", "ProductId", "ProductName", "UnitPrice", "Quantity", "CreatedAt") FROM STDIN (FORMAT BINARY)""",
                 cancellationToken))
             {
-                foreach (var item in items)
+                for (var i = 0; i < orderCount; i++)
                 {
-                    await writer.StartRowAsync(cancellationToken);
-                    await writer.WriteAsync(item.Id, NpgsqlDbType.Uuid, cancellationToken);
-                    await writer.WriteAsync(item.OrderId, NpgsqlDbType.Uuid, cancellationToken);
-                    await writer.WriteAsync(productId, NpgsqlDbType.Uuid, cancellationToken);
-                    await writer.WriteAsync(productName, NpgsqlDbType.Varchar, cancellationToken);
-                    await writer.WriteAsync(unitPrice, NpgsqlDbType.Numeric, cancellationToken);
-                    await writer.WriteAsync(item.Quantity, NpgsqlDbType.Integer, cancellationToken);
-                    await writer.WriteAsync(item.CreatedAt, NpgsqlDbType.TimestampTz, cancellationToken);
+                    var orderId = NextGuid(itemsRng);
+                    _ = PickCustomerId(itemsRng, customerId, otherCustomerIds);
+                    var createdAt = now.AddSeconds(-itemsRng.Next(0, SecondsPerYear));
+                    _ = itemsRng.Next(StatusNames.Length);
+
+                    for (var j = 0; j < itemsPerOrder; j++)
+                    {
+                        var itemId = NextGuid(itemsRng);
+                        var quantity = itemsRng.Next(1, 6);
+
+                        await writer.StartRowAsync(cancellationToken);
+                        await writer.WriteAsync(itemId, NpgsqlDbType.Uuid, cancellationToken);
+                        await writer.WriteAsync(orderId, NpgsqlDbType.Uuid, cancellationToken);
+                        await writer.WriteAsync(productId, NpgsqlDbType.Uuid, cancellationToken);
+                        await writer.WriteAsync(productName, NpgsqlDbType.Varchar, cancellationToken);
+                        await writer.WriteAsync(unitPrice, NpgsqlDbType.Numeric, cancellationToken);
+                        await writer.WriteAsync(quantity, NpgsqlDbType.Integer, cancellationToken);
+                        await writer.WriteAsync(createdAt, NpgsqlDbType.TimestampTz, cancellationToken);
+                    }
                 }
+
                 await writer.CompleteAsync(cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
+
+            // Refresh planner statistics immediately so EXPLAIN ANALYZE picks composite indexes right away
+            await using var analyzeCmd = new NpgsqlCommand(
+                """ANALYZE orders."Orders"; ANALYZE orders."OrderItems";""",
+                connection);
+            await analyzeCmd.ExecuteNonQueryAsync(cancellationToken);
         }
         finally
         {
@@ -109,6 +128,32 @@ public static class OrderSeeder
         }
     }
 
-    private readonly record struct SeedOrder(Guid Id, OrderStatus Status, decimal TotalPrice, DateTime CreatedAt);
-    private readonly record struct SeedItem(Guid Id, Guid OrderId, int Quantity, DateTime CreatedAt);
+    private static Guid[] CreateOtherCustomerIds(int count)
+    {
+        if (count == 0) return Array.Empty<Guid>();
+
+        var rng = new Random(Seed + 1000);
+        var ids = new Guid[count];
+        for (var i = 0; i < count; i++)
+        {
+            ids[i] = NextGuid(rng);
+        }
+
+        return ids;
+    }
+
+    private static Guid PickCustomerId(Random random, Guid primaryCustomerId, Guid[] otherCustomerIds)
+    {
+        if (otherCustomerIds.Length == 0) return primaryCustomerId;
+
+        var slot = random.Next(otherCustomerIds.Length + 1);
+        return slot == 0 ? primaryCustomerId : otherCustomerIds[slot - 1];
+    }
+
+    private static Guid NextGuid(Random random)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        random.NextBytes(bytes);
+        return new Guid(bytes);
+    }
 }
