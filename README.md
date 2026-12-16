@@ -131,17 +131,17 @@ npm run dev
 
 ## المتطلب الأول: تصميم الواجهات البرمجية والأمان (API Design & Security)
 
-واجهات REST مقسّمة حسب الموارد، والإصدار جزء من المسار (`/api/v1/...`) عبر مكتبة Asp.Versioning، ويذكر الرد الإصدارات المدعومة في الترويسة `api-supported-versions`. التوثيق التفاعلي على http://localhost:5169/swagger: سجّل الدخول من `POST /api/v1/users/login`، ثم اضغط **Authorize** والصق التوكن، واكتب `1` في حقل `version` لتجربة المسارات المحمية.
+واجهات REST مقسّمة حسب الموارد، والإصدار جزء من المسار (`/api/v1/...`) عبر مكتبة Asp.Versioning، ويذكر الرد الإصدارات المدعومة في الترويسة `api-supported-versions`. التوثيق التفاعلي على http://localhost:5169/swagger: سجّل الدخول من `POST /api/users/login`، ثم اضغط **Authorize** والصق التوكن، واكتب `1` في حقل `version` لتجربة المسارات المحمية.
 
 ### أهم المسارات
 
 | الطريقة والمسار | من يستطيع | الوظيفة |
 |---|---|---|
-| `POST /api/v1/users/register` | الجميع، مع تحديد المعدل | إنشاء حساب زبون |
-| `POST /api/v1/users/login` | الجميع، مع تحديد المعدل | تسجيل الدخول وإرجاع توكن JWT |
+| `POST /api/users/register` | الجميع، مع تحديد المعدل | إنشاء حساب زبون |
+| `POST /api/users/login` | الجميع، مع تحديد المعدل | تسجيل الدخول وإرجاع توكن JWT |
 | `GET /api/v1/products?category=&page=&pageSize=` | أي مستخدم مسجّل | قائمة المنتجات مع الكمية المتوفرة من خدمة المخزون |
 | `GET /api/v1/products/{id}` | أي مستخدم مسجّل | تفاصيل منتج |
-| `POST /api/v1/products` | المسؤول | إضافة منتج مع صورته (`multipart/form-data`) |
+| `POST /api/v1/products/CreateProduct` | المسؤول | إضافة منتج مع صورته (`multipart/form-data`) |
 | `PUT /api/v1/products/{id}` | المسؤول | تعديل منتج |
 | `POST /api/v1/orders` | الزبون | إنشاء طلب |
 | `GET /api/v1/orders?page=&pageSize=` | أي مستخدم مسجّل | طلبات الزبون نفسه، وكل الطلبات للمسؤول |
@@ -569,77 +569,3 @@ node tests/test-6/stack-check.mjs
 ### 8. مشكلة كشفتها المراقبة
 
 عند إيقاف PostgreSQL، انهارت خدمة المخزون (`Unhandled 'error' event` من `pg.Pool`) ولم تعد للعمل، وكشفها تنبيه `ServiceDown inventory-service` مباشرة. أُضيف `pool.on('error', ...)` في `inventory-service/server.js`، فأصبحت الخدمة تسجّل الخطأ وتعيد الاتصال تلقائياً عند عودة قاعدة البيانات.
-
-
-### Requirement 1: API contract, authorization and configuration
-
-Canonical authentication routes are `POST /api/v1/users/login` and `POST /api/v1/users/register`. The `/api/users/*` aliases remain available and share the same distributed rate-limit counter. Registration returns the existing auth payload with status `201`, without a misleading Login location. Product creation uses `POST /api/v1/products`; `POST /api/v1/products/CreateProduct` remains an alias. Existing list/search, update, order and hub routes are preserved. OpenAPI substitutes `/api/v1/...` in Development.
-
-Services return `Result<T>` internally; successful HTTP payloads stay unwrapped. Errors use RFC 9457 `application/problem+json`: `type`, `title`, `status`, `detail`, `instance`, and `correlationId` (matching `X-Correlation-ID`). Validation adds an `errors` field map. Clients read `detail`, then `title`, then legacy `message`. Domain errors map to 400 (validation), 401, 403, 404, 409 (including insufficient stock), or 503 (inventory unavailable). Redis and local fallback limits return 429 with `Retry-After`; unexpected exceptions return a safe 500. An inventory outage is reported as 503 instead of presenting live stock as zero; the frontend already treats 503 as unavailable. The stock-shortage detail retains the format parsed by the cart.
-
-Authentication is required by default. Login/register are explicitly anonymous. Swagger in Development and existing static images remain accessible; `/metrics` is explicitly anonymous internally and is blocked externally by Nginx. Customers can create orders; Admins can create/update products, change order status and send notifications. Order detail access uses an authorization handler that permits only the owner or an Admin. SignalR JWT query tokens are accepted only under `/hubs`; expiry closes connections as before. Cache, replica, ETag, instance and correlation headers remain in place.
-
-JWT options bind from `Jwt`: configure `Jwt__Key` (at least 32 characters), `Jwt__Issuer` (default `ecommerce-api`), `Jwt__Audience` (default `ecommerce-clients`), and `Jwt__ExpirationMinutes` (default 120, allowed 1?1440). Options validate at startup. Only Development permits the clearly marked fallback signing key. Signing and Bearer validation share these options and enforce issuer, audience and expiry with zero clock skew. Tokens issued before issuer/audience validation was enabled require signing in again.
-
-Notification SMTP options bind from `Email`, then the legacy `Smtp` section, then `Notifications:Smtp` (highest priority). Use `Notifications__Smtp__Host`, `Port`, `FromAddress`, `EnableSsl`, `UserName`, and `Password`; legacy `Smtp__From` remains supported. Configure credentials through environment variables or user secrets, and omit them for an unauthenticated relay. `Email__Security=None` maps to no STARTTLS; other Email security values enable STARTTLS for this module. SMTP host, port, sender, optional credentials and announcement recipient validate at startup. Local appsettings use the existing Mailpit relay at localhost:1025; Compose APIs use mailpit:1025. The separate EmailWorker configuration and delivery pipeline are unchanged.
-
-`POST /api/v1/notifications/send` requires an Admin token and a valid `ToEmail` form field. Product announcements remain opt-in through `Notifications__ProductAnnouncementRecipient` (or `Notifications__Smtp__ProductAnnouncementRecipient`); no personal recipient is built in.
-
-Product creation requires an image; updates may omit it to retain the existing image. Both validators and the persistence boundary check the 5 MB limit, extension allowlist (`.jpg`, `.jpeg`, `.png`, `.webp`) and matching file signatures. Saved filenames contain a generated GUID and validated extension only. Rejected uploads never become public files. Security headers are set with `OnStarting`: `nosniff`, frame denial, `no-referrer`, and a Permissions Policy disabling camera, microphone and geolocation.
-
-### Requirement 1 verification
-
-The C# checks use application dependencies already present in the solution, with no new testing framework. Run from the repository root:
-
-```powershell
-dotnet build
-dotnet run --project tests/requirement-1/Requirement1.Checks.csproj
-npm.cmd --prefix frontend/ecommerce-store test
-npm.cmd --prefix frontend/ecommerce-store run build
-```
-
-For a running, migrated stack, supply Admin and Customer tokens from login and run the HTTP checks. They use reads and rejected requests, check canonical and legacy routes, invalid images, JWT/role authorization, BOLA, OpenAPI, headers, correlation, SignalR query tokens and the shared auth rate limit. HTTP BOLA uses an existing order owned by someone other than the supplied Customer (or `OTHER_ORDER_ID`); it reports a skip if no fixture exists. C# authorization checks always cover owner/other/Admin. Run this separately from load tests because it intentionally consumes the client's auth-rate-limit window.
-
-```powershell
-$env:API = 'http://localhost:5169'
-$env:ADMIN_TOKEN = '<Admin token>'
-$env:CUSTOMER_TOKEN = '<Customer token>'
-node tests/requirement-1/http-check.mjs
-```
-
-For a local Development API only, `DEV_SIGN_TOKENS=1` can generate test tokens with the dev key; use `JWT_KEY`, `JWT_ISSUER`, and `JWT_AUDIENCE` to match custom local settings. This mode also checks expired tokens, wrong issuer/audience and invalid subject IDs. Never enable the dev signing key in a deployed environment.
-
-Individual manual checks (PowerShell; replace `OTHER_ORDER_ID` with an existing other-customer order ID):
-
-```powershell
-# 401, with application/problem+json and correlationId
-curl.exe -i "$env:API/api/v1/products"
-# 403: function-level authorization (BFLA)
-curl.exe -i -X POST "$env:API/api/v1/notifications/send" -H "Authorization: Bearer $env:CUSTOMER_TOKEN"
-# 403: resource ownership (BOLA); the same call with ADMIN_TOKEN succeeds
-curl.exe -i "$env:API/api/v1/orders/$env:OTHER_ORDER_ID" -H "Authorization: Bearer $env:CUSTOMER_TOKEN"
-# 400: spoofed/unsupported image; README is deliberately not an image
-curl.exe -i "$env:API/api/v1/products" -H "Authorization: Bearer $env:ADMIN_TOKEN" -F 'Name=Rejected' -F 'Description=Rejected' -F 'Price=1' -F 'Category=Home' -F 'AvailableQuantity=1' -F 'Image=@README.md;filename=spoof.png'
-# After a quiet 10-second window: first five invalid auth requests return 400, then 429 + Retry-After
-1..6 | ForEach-Object { curl.exe -i "$env:API/api/v1/users/login" -H 'Content-Type: application/json' --data '{}' }
-```
-
-### Requirement 1 changed files
-
-Inventory relative to Git HEAD, including earlier local fixes retained during this audit. Paths in each row are relative to its prefix. The earlier local `src/Shared/JwtConfiguration.cs` helper was replaced by `JwtOptions` and removed.
-
-| Module / prefix | Files (created / modified / deleted) |
-|---|---|
-| Shared `src/Shared/` | `Controller/BaseController.cs` (modified); `GlobalExceptionHandler.cs` (modified); `Http/RedisAuthRateLimiterMiddleware.cs` (modified); `Http/ApiProblem.cs` (created); `JwtOptions.cs` (created); `Results/Error.cs` (created); `Results/ErrorType.cs` (created); `Results/Result.cs` (created) |
-| Host `src/Host/` | `Program.cs` (modified); `appsettings.json` (modified) |
-| Users `src/Modules/Users/` | `Class1.cs` (deleted); `Controllers/UsersController.cs` (modified); `Decorators/LoggingAuthServiceDecorator.cs` (modified); `Entities/AdminProfile.cs` (modified); `Entities/User.cs` (modified); `Interfaces/IAuthService.cs` (modified); `Modules.Users.csproj` (modified); `Services/AuthService.cs` (modified) |
-| Products `src/Modules/Products/` | `Controllers/ProductsController.cs` (modified); `Decorators/LoggingProductServiceDecorator.cs` (modified); `Interfaces/IProductService.cs` (modified); `Services/ProductService.cs` (modified); `Validators/CreateProductRequestValidator.cs` (modified); `Validators/UpdateProductRequestValidator.cs` (modified); `Validation/ProductImage.cs` (created) |
-| Orders `src/Modules/Orders/` | `Controllers/OrdersController.cs` (modified); `Decorators/LoggingOrderServiceDecorator.cs` (modified); `Interfaces/IOrderService.cs` (modified); `OrdersModuleExtensions.cs` (modified); `Services/OrderService.cs` (modified); `Authorization/OrderOwnerOrAdminHandler.cs` (created); `Authorization/OrderOwnerOrAdminRequirement.cs` (created) |
-| Notifications `src/Modules/Notifications/` | `Contracts/NotificationContracts.cs` (modified); `Controllers/NotificationsController.cs` (modified); `Decorators/LoggingNotificationServiceDecorator.cs` (modified); `NotificationsModuleExtensions.cs` (modified); `ProductCreatedEventHandler.cs` (modified); `Services/NotificationService.cs` (modified); `SmtpOptions.cs` (created) |
-| Frontend `frontend/ecommerce-store/` | `scripts/last-piece.mjs` (modified); `src/services/apiClient.js` (modified); `src/services/authService.js` (modified); `src/services/productService.js` (modified); `tests/services.test.mjs` (modified) |
-| Verification scripts `tests/` | `load/load.js` (modified); `test-5/lib.mjs` (modified); `test-5/load.js` (modified); `test-5/ratelimit.mjs` (modified); `test-6/lib.mjs` (modified); `test-6/load.js` (modified); `test-6/secrets-check.mjs` (modified); `requirement-1/Program.cs` (created); `requirement-1/Requirement1.Checks.csproj` (created); `requirement-1/http-check.mjs` (created) |
-| Solution and deployment (repository root) | `ECommercePlatform.slnx` (modified); `README.md` (modified); `docker-compose.yml` (modified) |
-
-### Requirement 1 Arabic report and Apache JMeter
-
-[Arabic report with code explanations and before/after evidence](docs/requirement-1-report.ar.html), [repository Markdown edition](docs/requirement-1-report.ar.md), [JMeter security plan](tests/jmeter/requirement-1-security.jmx), and [JMeter performance plan](tests/jmeter/requirement-1-performance.jmx). The report includes measured results and run commands. Security-contract compliance and speed are reported separately; the short local benchmark does not establish a general speed improvement.

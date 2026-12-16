@@ -3,7 +3,6 @@ const adminEmail = process.env.ADMIN_EMAIL
 const adminPassword = process.env.ADMIN_PASSWORD
 const orderCount = Number(process.env.ORDERS ?? 20)
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
-const problemMessage = body => body?.detail ?? body?.title ?? body?.message ?? 'none'
 
 if (!adminEmail || !adminPassword) {
   console.error('Set ADMIN_EMAIL and ADMIN_PASSWORD first.')
@@ -24,15 +23,15 @@ async function send(path, { token, json, form } = {}) {
 }
 
 async function signIn() {
-  const { status, body } = await send('/api/v1/users/login', { json: { email: adminEmail, password: adminPassword } })
-  if (status !== 200) throw new Error(`Admin sign in failed with ${status}: ${problemMessage(body)}`)
+  const { status, body } = await send('/api/users/login', { json: { email: adminEmail, password: adminPassword } })
+  if (status !== 200) throw new Error(`Admin sign in failed with ${status}.`)
   return body.token
 }
 
 async function createCustomer() {
   const email = `last-piece-${crypto.randomUUID()}@example.com`
-  const { status, body } = await send('/api/v1/users/register', { json: { email, password: 'Pass1234' } })
-  if (status !== 201) throw new Error(`Creating a customer failed with ${status}: ${problemMessage(body)}`)
+  const { status, body } = await send('/api/users/register', { json: { email, password: 'Pass1234' } })
+  if (status !== 201) throw new Error(`Creating a customer failed with ${status}.`)
   return body.token
 }
 
@@ -44,8 +43,8 @@ async function createLastPiece(token) {
   form.append('Category', 'Home')
   form.append('AvailableQuantity', '1')
   form.append('Image', new Blob([Buffer.from(pixel, 'base64')], { type: 'image/png' }), 'last-piece.png')
-  const { status, body } = await send('/api/v1/products', { token, form })
-  if (status !== 201) throw new Error(`Creating the product failed with ${status}: ${problemMessage(body)}`)
+  const { status, body } = await send('/api/v1/products/CreateProduct', { token, form })
+  if (status !== 201) throw new Error(`Creating the product failed with ${status}.`)
   return body.id
 }
 
@@ -61,12 +60,12 @@ const results = await Promise.all(Array.from({ length: orderCount }, (_, index) 
 const placed = results.filter(result => result.status === 201)
 const rejected = results.filter(result => result.status !== 201)
 const { body: product } = await send(`/api/v1/products/${productId}`, { token: customers[0] })
-const passed = placed.length === 1 && rejected.every(result => [400, 409].includes(result.status)) && product.availableQuantity === 0
+const passed = placed.length === 1 && rejected.every(result => result.status === 400) && product.availableQuantity === 0
 
 console.log(`Orders sent at the same moment: ${orderCount}`)
 console.log(`Placed: ${placed.length}`)
 console.log(`Rejected: ${rejected.length}`)
-console.log(`Rejection message: ${problemMessage(rejected[0]?.body)}`)
+console.log(`Rejection message: ${rejected[0]?.body?.message ?? 'none'}`)
 console.log(`Stock left: ${product.availableQuantity}`)
 console.log(passed ? 'PASSED: only one order got the last piece.' : 'FAILED: expected exactly one placed order and no stock left.')
 process.exit(passed ? 0 : 1)
