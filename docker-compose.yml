@@ -14,6 +14,10 @@ x-api-common: &api-common
     RabbitMq__UserName: "ecommerce"
     RabbitMq__Password: "ecommerce_password"
     GrpcServices__InventoryUrl: "http://inventory-service:50051"
+    Email__Host: "mailpit"
+    Email__Port: "1025"
+    Email__Security: "None"
+    Email__FromAddress: "orders@ecommerce.local"
   volumes:
     - uploads-data:/app/wwwroot/images
   depends_on:
