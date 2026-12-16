@@ -1,81 +1,131 @@
 syntax = "proto3";
 
-// This namespace matches the using statement in your OrderService.cs
-option csharp_namespace = "Modules.Orders.Integration.Protos";
+package inventory.v1;
 
-package inventory;
+// Shared namespace because both Products and Orders consume this contract.
+// Keep "Modules.Orders.Integration.Protos" if you want to avoid updating C# using directives.
+option csharp_namespace = "Shared.Integration.Inventory.V1";
 
 service InventoryService {
-  // Single product (product details page)
-  rpc CheckQuantity (CheckQuantityRequest) returns (QuantityResponse);
+  // Returns stock details for a single product (product details page).
+  rpc CheckQuantity (CheckQuantityRequest) returns (CheckQuantityResponse);
 
-  // Batched calls: one round trip per page / per order instead of one per product (avoids N+1)
-  rpc CheckQuantities (CheckQuantitiesRequest) returns (QuantitiesResponse);
-  // Reserves every line of an order in ONE transaction: all lines are reserved or none are.
+  // Returns stock details for multiple products in one round trip (avoids N+1 calls).
+  rpc CheckQuantities (CheckQuantitiesRequest) returns (CheckQuantitiesResponse);
+
+  // Atomically reserves every line of an order in one transaction (all or nothing).
+  // Idempotent on order_id: repeating the same order_id does not double-deduct stock.
   rpc ReserveItems (ReserveItemsRequest) returns (ReserveItemsResponse);
-  // Releases everything reserved for an order. Idempotent: safe to call more than once.
-  rpc ReleaseOrder (ReleaseOrderRequest) returns (ReservationResponse);
 
-  rpc InitializeStock (InitializeRequest) returns (ReservationResponse);
+  // Releases all stock reserved for an order (compensation or cancellation).
+  // Idempotent on order_id: safe to call multiple times.
+  rpc ReleaseOrder (ReleaseOrderRequest) returns (ReleaseOrderResponse);
+
+  // Creates the initial stock row for a newly added product.
+  // Idempotent on product_id: repeating the call does not overwrite active stock.
+  rpc InitializeStock (InitializeStockRequest) returns (InitializeStockResponse);
 }
 
-message InitializeRequest {
-  string ProductId = 1;
-  int32 InitialQuantity = 2;
-}
+// ---------- Queries ----------
 
 message CheckQuantityRequest {
-  string ProductId = 1;
+  string product_id = 1;
 }
 
-message QuantityResponse {
-  int32 AvailableQuantity = 1;
+message CheckQuantityResponse {
+  ProductQuantity item = 1;
 }
 
 message CheckQuantitiesRequest {
-  repeated string ProductIds = 1;
+  repeated string product_ids = 1;
 }
 
+message CheckQuantitiesResponse {
+  repeated ProductQuantity items = 1;
+}
+
+// Distinguishes a sold-out product (exists = true, available_quantity = 0)
+// from an uninitialized or unknown product (exists = false, available_quantity = 0).
 message ProductQuantity {
-  string ProductId = 1;
-  int32 AvailableQuantity = 2;
+  string product_id = 1;
+  int32 available_quantity = 2;
+  bool exists = 3;
 }
 
-// Products that have no stock row are returned with AvailableQuantity = 0.
-message QuantitiesResponse {
-  repeated ProductQuantity Items = 1;
-}
+// ---------- Reservations ----------
 
 message ReservationItem {
-  string ProductId = 1;
-  int32 Amount = 2;
+  string product_id = 1;
+  int32 quantity = 2; // Must be > 0
 }
 
 message ReserveItemsRequest {
-  string OrderId = 1;
-  repeated ReservationItem Items = 2;
+  string order_id = 1;
+  repeated ReservationItem items = 2;
 }
 
 message StockShortage {
-  string ProductId = 1;
-  int32 Requested = 2;
-  int32 Available = 3;
+  string product_id = 1;
+  int32 requested_quantity = 2;
+  int32 available_quantity = 3;
 }
 
-// Business failures (not enough stock, unknown product) come back as Success = false with details,
-// not as gRPC errors; gRPC errors mean the call itself failed (timeout, service down, database error).
-message ReserveItemsResponse {
-  bool Success = 1;
-  string Message = 2;
-  repeated StockShortage Shortages = 3;
-  repeated string MissingProductIds = 4;
+enum ReservationStatus {
+  RESERVATION_STATUS_UNSPECIFIED = 0;
+  RESERVATION_STATUS_RESERVED = 1;
+  RESERVATION_STATUS_ALREADY_RESERVED = 2;
+  RESERVATION_STATUS_INSUFFICIENT_STOCK = 3;
+  RESERVATION_STATUS_PRODUCTS_NOT_FOUND = 4;
+  RESERVATION_STATUS_INVALID_REQUEST = 5;
 }
+
+// Business rejections (shortage, missing product) return a normal response with
+// success = false, a typed status, and structured details.
+// gRPC error codes remain reserved for transport/system failures (Unavailable, DeadlineExceeded, Internal).
+message ReserveItemsResponse {
+  bool success = 1;
+  ReservationStatus status = 2;
+  string message = 3;
+  repeated StockShortage shortages = 4;
+  repeated string missing_product_ids = 5;
+}
+
+// ---------- Releases ----------
 
 message ReleaseOrderRequest {
-  string OrderId = 1;
+  string order_id = 1;
+  string reason = 2; // Optional audit trail (e.g., "order_save_failed", "order_cancelled")
 }
 
-message ReservationResponse {
-  bool Success = 1;
-  string Message = 2;
+enum ReleaseStatus {
+  RELEASE_STATUS_UNSPECIFIED = 0;
+  RELEASE_STATUS_RELEASED = 1;
+  RELEASE_STATUS_ALREADY_RELEASED = 2;
+  RELEASE_STATUS_NOT_FOUND = 3;
+}
+
+message ReleaseOrderResponse {
+  bool success = 1;
+  ReleaseStatus status = 2;
+  string message = 3;
+}
+
+// ---------- Initialization ----------
+
+message InitializeStockRequest {
+  string product_id = 1;
+  int32 initial_quantity = 2; // Must be >= 0
+}
+
+enum InitializeStatus {
+  INITIALIZE_STATUS_UNSPECIFIED = 0;
+  INITIALIZE_STATUS_CREATED = 1;
+  INITIALIZE_STATUS_ALREADY_EXISTS = 2;
+  INITIALIZE_STATUS_INVALID_REQUEST = 3;
+}
+
+message InitializeStockResponse {
+  bool success = 1;
+  InitializeStatus status = 2;
+  string message = 3;
 }
