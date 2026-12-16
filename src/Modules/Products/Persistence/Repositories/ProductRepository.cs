@@ -5,74 +5,107 @@ using Shared.Data;
 
 namespace Modules.Products.Persistence.Repositories;
 
-public class ProductRepository : IProductRepository
+public class ProductRepository(
+    ProductsDbContext context,
+    ProductsReadDbContext readContext,
+    ReadRouter router) : IProductRepository
 {
-    private static readonly string[] CatalogScope = { ProductsDbContext.CatalogScope };
+    private static readonly string[] CatalogScope = [ProductsDbContext.CatalogScope];
 
-    private readonly ProductsDbContext _context;        // primary: writes + reads that must be authoritative
-    private readonly ProductsReadDbContext _readContext; // read replica
-    private readonly ReadRouter _router;
+    // Pre-compiled query eliminates LINQ expression-tree translation overhead on hot single-product reads
+    private static readonly Func<ProductsDbContext, Guid, CancellationToken, Task<Product?>> CompiledGetByIdQuery =
+        EF.CompileAsyncQuery((ProductsDbContext db, Guid id, CancellationToken _) =>
+            db.Products
+                .AsNoTracking()
+                .FirstOrDefault(p => p.Id == id));
 
-    public ProductRepository(ProductsDbContext context, ProductsReadDbContext readContext, ReadRouter router)
-    {
-        _context = context;
-        _readContext = readContext;
-        _router = router;
-    }
-
-    // Reads: served by the replica when it already has the latest catalog write, else by the primary.
+    // Reads: served by the replica when it has caught up with the latest catalog write, else by the primary.
     public Task<Product?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
-        _router.ReadAsync<ProductsDbContext, Product?>(_context, _readContext,
-            (db, ct) => QueryById(db, id, ct), CatalogScope, cancellationToken);
+        router.ReadAsync<ProductsDbContext, Product?>(
+            context,
+            readContext,
+            (db, ct) => CompiledGetByIdQuery(db, id, ct),
+            CatalogScope,
+            cancellationToken);
 
-    public Task<ProductPage> GetPageAsync(string? category, int page, int pageSize, CancellationToken cancellationToken = default) =>
-        _router.ReadAsync<ProductsDbContext, ProductPage>(_context, _readContext,
-            (db, ct) => QueryPage(db, category, page, pageSize, ct), CatalogScope, cancellationToken);
+    public Task<ProductPage> GetPageAsync(
+        string? category,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default) =>
+        router.ReadAsync<ProductsDbContext, ProductPage>(
+            context,
+            readContext,
+            (db, ct) => QueryPage(db, category, page, pageSize, ct),
+            CatalogScope,
+            cancellationToken);
 
-    // Read-before-write: always the primary, so an update never starts from a lagging copy.
+    // Read-before-write: always reads from primary so updates never start from a lagging replica.
     public Task<Product?> GetByIdForUpdateAsync(Guid id, CancellationToken cancellationToken = default) =>
-        QueryById(_context, id, cancellationToken);
+        CompiledGetByIdQuery(context, id, cancellationToken);
 
     public async Task AddAsync(Product product, CancellationToken cancellationToken = default)
     {
-        _context.Products.Add(product);
-        await _context.SaveChangesAsync(cancellationToken);
+        NormalizeFields(product);
+        context.Products.Add(product);
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task UpdateAsync(Product product, CancellationToken cancellationToken = default)
     {
-        _context.Products.Update(product);
-        await _context.SaveChangesAsync(cancellationToken);
+        NormalizeFields(product);
+        var entry = context.Products.Update(product);
+        entry.Property(p => p.CreatedAt).IsModified = false;
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task RemoveAsync(Product product, CancellationToken cancellationToken = default)
     {
-        _context.Products.Remove(product);
-        await _context.SaveChangesAsync(cancellationToken);
+        context.Products.Remove(product);
+        await context.SaveChangesAsync(cancellationToken);
     }
 
-    // ---------- Queries (run against whichever context the router picks) ----------
+    // ---------- Helpers & Queries ----------
 
-    private static Task<Product?> QueryById(ProductsDbContext db, Guid id, CancellationToken cancellationToken) =>
-        db.Products
-            .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
-
-    private static async Task<ProductPage> QueryPage(ProductsDbContext db, string? category, int page, int pageSize, CancellationToken cancellationToken)
+    private static void NormalizeFields(Product product)
     {
+        product.Name = product.Name.Trim();
+        product.Category = product.Category.Trim();
+    }
+
+    private static async Task<ProductPage> QueryPage(
+        ProductsDbContext db,
+        string? category,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        if (page < 1)
+            throw new ArgumentOutOfRangeException(nameof(page), "Page must be at least 1.");
+
+        if (pageSize < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be at least 1.");
+
         var query = db.Products.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(category))
         {
-            var normalized = category.Trim().ToLower();
+            var normalized = category.Trim().ToLowerInvariant();
             query = query.Where(p => p.Category.ToLower() == normalized);
         }
 
         var totalItems = await query.CountAsync(cancellationToken);
+        if (totalItems == 0)
+            return new ProductPage(new List<Product>(), 0);
+
+        var skip = (page - 1) * pageSize;
+        if (skip >= totalItems)
+            return new ProductPage(new List<Product>(), totalItems);
 
         var items = await query
-            .OrderBy(p => p.CreatedAt).ThenBy(p => p.Id) // stable order: same page always returns the same rows
-            .Skip((page - 1) * pageSize)
+            .OrderBy(p => p.CreatedAt)
+            .ThenBy(p => p.Id) // deterministic tie-breaker prevents duplicate/skipped rows across pages
+            .Skip(skip)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 

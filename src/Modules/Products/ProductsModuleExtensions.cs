@@ -11,7 +11,7 @@ using Modules.Products.Decorators;
 using Modules.Products.Interfaces;
 using Modules.Products.Persistence;
 using Modules.Products.Services;
-using Modules.Orders.Integration.Protos; // Add the namespace generated from your proto file
+using Shared.Integration.Inventory.V1;
 using Modules.Products.Persistence.Repositories;
 using Shared.Caching;
 using Shared.Data;
