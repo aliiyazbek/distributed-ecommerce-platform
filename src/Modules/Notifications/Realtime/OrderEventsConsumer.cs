@@ -17,96 +17,164 @@ public sealed class OrderEventsConsumer(
     ILogger<OrderEventsConsumer> logger) : BackgroundService
 {
     private const string Queue = "realtime.order-events";
+    private const ushort PrefetchCount = 32;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var retryDelay = InitialRetryDelay;
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await ConsumeAsync(stoppingToken);
+                await ConsumeAsync(stoppingToken, () => retryDelay = InitialRetryDelay);
             }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning(ex, "Real-time consumer could not start, retrying in {Delay}", RetryDelay);
-                await Task.Delay(RetryDelay, stoppingToken);
+                // Graceful host shutdown: do not let OperationCanceledException trigger StopHost fatal logs.
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Real-time consumer disconnected or could not start; retrying in {Delay}", retryDelay);
+
+                try
+                {
+                    await Task.Delay(retryDelay, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                retryDelay = TimeSpan.FromSeconds(Math.Min(retryDelay.TotalSeconds * 2, MaxRetryDelay.TotalSeconds));
             }
         }
     }
 
-    private async Task ConsumeAsync(CancellationToken stoppingToken)
+    private async Task ConsumeAsync(CancellationToken stoppingToken, Action onConnected)
     {
         var factory = rabbitMq.Value.CreateConnectionFactory("api-realtime");
         await using var connection = await factory.CreateConnectionAsync(stoppingToken);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
-        await channel.ExchangeDeclareAsync(OrderEventTopology.Exchange, ExchangeType.Topic,
-            durable: true, autoDelete: false, cancellationToken: stoppingToken);
-        await channel.QueueDeclareAsync(Queue, durable: true, exclusive: false, autoDelete: false,
+        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: PrefetchCount, global: false, cancellationToken: stoppingToken);
+
+        await channel.ExchangeDeclareAsync(
+            OrderEventTopology.Exchange,
+            ExchangeType.Topic,
+            durable: true,
+            autoDelete: false,
             cancellationToken: stoppingToken);
-        await channel.QueueBindAsync(Queue, OrderEventTopology.Exchange,
-            OrderEventTopology.OrderCreatedRoutingKey, cancellationToken: stoppingToken);
-        await channel.QueueBindAsync(Queue, OrderEventTopology.Exchange,
-            OrderEventTopology.OrderStatusChangedRoutingKey, cancellationToken: stoppingToken);
+
+        await channel.QueueDeclareAsync(
+            Queue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            cancellationToken: stoppingToken);
+
+        await channel.QueueBindAsync(
+            Queue,
+            OrderEventTopology.Exchange,
+            OrderEventTopology.OrderCreatedRoutingKey,
+            cancellationToken: stoppingToken);
+
+        await channel.QueueBindAsync(
+            Queue,
+            OrderEventTopology.Exchange,
+            OrderEventTopology.OrderStatusChangedRoutingKey,
+            cancellationToken: stoppingToken);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, message) => HandleAsync(channel, message);
+        consumer.ReceivedAsync += (_, message) => HandleAsync(channel, message, stoppingToken);
         await channel.BasicConsumeAsync(Queue, autoAck: false, consumer, stoppingToken);
+
+        onConnected();
+        logger.LogInformation("Real-time order events consumer started on queue {Queue}", Queue);
 
         await Task.Delay(Timeout.Infinite, stoppingToken);
     }
 
-    private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs message)
+    private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs message, CancellationToken stoppingToken)
     {
         using var correlation = Correlation.Begin(message.BasicProperties.CorrelationId);
         try
         {
             var pushed = message.RoutingKey switch
             {
-                OrderEventTopology.OrderCreatedRoutingKey => await PushNewOrderAsync(message.Body),
-                OrderEventTopology.OrderStatusChangedRoutingKey => await PushStatusChangeAsync(message.Body),
+                OrderEventTopology.OrderCreatedRoutingKey => await PushNewOrderAsync(message.Body, stoppingToken),
+                OrderEventTopology.OrderStatusChangedRoutingKey => await PushStatusChangeAsync(message.Body, stoppingToken),
                 _ => false
             };
 
             if (pushed)
             {
-                await channel.BasicAckAsync(message.DeliveryTag, multiple: false);
-                logger.LogInformation("Pushed {RoutingKey} message {MessageId} to the SignalR clients",
-                    message.RoutingKey, message.BasicProperties.MessageId);
+                if (channel.IsOpen)
+                    await channel.BasicAckAsync(message.DeliveryTag, multiple: false, cancellationToken: stoppingToken);
+
+                logger.LogInformation(
+                    "Pushed {RoutingKey} message {MessageId} to SignalR clients",
+                    message.RoutingKey,
+                    message.BasicProperties.MessageId);
                 return;
             }
 
-            logger.LogWarning("Dropped a bad order event {MessageId}", message.BasicProperties.MessageId);
-            await channel.BasicRejectAsync(message.DeliveryTag, requeue: false);
+            logger.LogWarning("Dropped malformed order event {MessageId}", message.BasicProperties.MessageId);
+            if (channel.IsOpen)
+                await channel.BasicRejectAsync(message.DeliveryTag, requeue: false, cancellationToken: stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Host is shutting down; leave unacked so RabbitMQ redelivers to another instance.
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Could not push order event {MessageId}", message.BasicProperties.MessageId);
-            await channel.BasicNackAsync(message.DeliveryTag, multiple: false, requeue: !message.Redelivered);
+            await TryNackAsync(channel, message.DeliveryTag, requeue: !message.Redelivered);
         }
     }
 
-    private async Task<bool> PushNewOrderAsync(ReadOnlyMemory<byte> body)
+    private async Task TryNackAsync(IChannel channel, ulong deliveryTag, bool requeue)
+    {
+        if (!channel.IsOpen) return;
+
+        try
+        {
+            await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: requeue);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "BasicNack failed on closing channel for delivery {DeliveryTag}", deliveryTag);
+        }
+    }
+
+    private async Task<bool> PushNewOrderAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         var order = Read<OrderCreatedEvent>(body);
         if (order is null || order.OrderId == Guid.Empty || order.Items is null)
             return false;
 
-        await adminHub.Clients.All.SendAsync("OrderCreated",
-            new { Id = order.OrderId, order.UserId, Status = "Pending", order.TotalPrice, order.CreatedAt, order.Items });
+        await adminHub.Clients.All.SendAsync(
+            "OrderCreated",
+            new { Id = order.OrderId, order.UserId, Status = "Pending", order.TotalPrice, order.CreatedAt, order.Items },
+            cancellationToken);
         return true;
     }
 
-    private async Task<bool> PushStatusChangeAsync(ReadOnlyMemory<byte> body)
+    private async Task<bool> PushStatusChangeAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         var change = Read<OrderStatusChangedEvent>(body);
         if (change is null || change.UserId == Guid.Empty || string.IsNullOrWhiteSpace(change.NewStatus))
             return false;
 
-        await ordersHub.Clients.User(change.UserId.ToString()).SendAsync("OrderStatusChanged",
-            new { change.OrderId, Status = change.NewStatus, change.ChangedAt });
+        await ordersHub.Clients.User(change.UserId.ToString()).SendAsync(
+            "OrderStatusChanged",
+            new { change.OrderId, Status = change.NewStatus, change.ChangedAt },
+            cancellationToken);
         return true;
     }
 

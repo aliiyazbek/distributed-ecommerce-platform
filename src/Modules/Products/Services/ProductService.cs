@@ -1,38 +1,48 @@
-using Shared.Results;
-using Modules.Products.Validation;
 using Grpc.Core;
 using MediatR;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Modules.Products.Contracts;
 using Modules.Products.Entities;
 using Modules.Products.Interfaces;
+using Modules.Products.Validation;
 using Shared.Events;
-using Modules.Orders.Integration.Protos;
+using Shared.Integration.Inventory.V1;
+using Shared.Results;
 
 namespace Modules.Products.Services;
 
 public class ProductService : IProductService
 {
+    private static readonly TimeSpan InitializeStockTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan StockReadTimeout = TimeSpan.FromSeconds(1);
+
     private readonly IProductRepository _repository;
     private readonly IWebHostEnvironment _env;
     private readonly IMediator _mediator;
     private readonly InventoryService.InventoryServiceClient _inventoryClient;
+    private readonly ILogger<ProductService> _logger;
 
     public ProductService(
         IProductRepository repository,
         IWebHostEnvironment env,
         IMediator mediator,
-        InventoryService.InventoryServiceClient inventoryClient)
+        InventoryService.InventoryServiceClient inventoryClient,
+        ILogger<ProductService> logger)
     {
         _repository = repository;
         _env = env;
         _mediator = mediator;
         _inventoryClient = inventoryClient;
+        _logger = logger;
     }
 
     public async Task<Result<ProductResponse>> CreateProductAsync(CreateProductRequest request)
     {
+        if (request.AvailableQuantity < 0)
+            return Result<ProductResponse>.Failure(Error.Validation("Initial stock quantity cannot be negative."));
+
         var image = await SaveImageAsync(request.Image);
         if (!image.IsSuccess) return Result<ProductResponse>.Failure(image.Error);
         if (image.Value == null) return Result<ProductResponse>.Failure(Error.Validation("A product image is required."));
@@ -54,33 +64,42 @@ public class ProductService : IProductService
         }
         catch
         {
-            DeleteImage(product.ImageUrl);
+            TryDeleteImage(product.ImageUrl);
             throw;
         }
 
         // 2. Initialize stock in the inventory service (2-second deadline)
-        var callOptions = new CallOptions().WithDeadline(DateTime.UtcNow.AddMilliseconds(2000));
         try
         {
-            var initResponse = await _inventoryClient.InitializeStockAsync(new InitializeRequest
-            {
-                ProductId = product.Id.ToString(),
-                InitialQuantity = request.AvailableQuantity
-            }, callOptions);
+            var initResponse = await _inventoryClient.InitializeStockAsync(
+                new InitializeStockRequest
+                {
+                    ProductId = product.Id.ToString(),
+                    InitialQuantity = request.AvailableQuantity
+                },
+                deadline: DateTime.UtcNow.Add(InitializeStockTimeout));
 
             if (!initResponse.Success)
             {
-                // SAGA ROLLBACK: inventory rejected the stock, remove the product locally
-                await _repository.RemoveAsync(product);
-                DeleteImage(product.ImageUrl);
-                return Result<ProductResponse>.Failure(Error.Conflict("Inventory rejected the initial stock."));
+                _logger.LogWarning(
+                    "Inventory rejected stock initialization for product {ProductId} (Status={Status}, Message={Message}); rolling back product",
+                    product.Id, initResponse.Status, initResponse.Message);
+
+                await RollbackProductCreationAsync(product, product.ImageUrl);
+                return Result<ProductResponse>.Failure(
+                    Error.Conflict(string.IsNullOrWhiteSpace(initResponse.Message)
+                        ? "Inventory rejected the initial stock."
+                        : initResponse.Message));
             }
         }
-        catch (RpcException)
+        catch (RpcException ex)
         {
-            // SAGA ROLLBACK: inventory is offline or timed out
-            await _repository.RemoveAsync(product);
-            DeleteImage(product.ImageUrl);
+            _logger.LogError(
+                ex,
+                "Inventory InitializeStock RPC failed for product {ProductId} with status {StatusCode}; rolling back product",
+                product.Id, ex.StatusCode);
+
+            await RollbackProductCreationAsync(product, product.ImageUrl);
             return Result<ProductResponse>.Failure(Error.Unavailable("Inventory service unavailable. Product creation aborted."));
         }
 
@@ -97,10 +116,11 @@ public class ProductService : IProductService
 
         var image = await SaveImageAsync(request.Image);
         if (!image.IsSuccess) return Result<ProductResponse>.Failure(image.Error);
+
         var quantity = await FetchQuantityFromInventoryAsync(id);
         if (!quantity.IsSuccess)
         {
-            if (image.Value != null) DeleteImage(image.Value);
+            TryDeleteImage(image.Value);
             return Result<ProductResponse>.Failure(quantity.Error);
         }
 
@@ -117,7 +137,7 @@ public class ProductService : IProductService
         }
         catch
         {
-            if (image.Value != null) DeleteImage(image.Value);
+            TryDeleteImage(image.Value);
             throw;
         }
 
@@ -131,7 +151,8 @@ public class ProductService : IProductService
 
         // Stock is never cached: always read live from the inventory service
         var quantity = await FetchQuantityFromInventoryAsync(id);
-        return quantity.IsSuccess ? Result<ProductResponse>.Success(MapToResponse(product, quantity.Value))
+        return quantity.IsSuccess
+            ? Result<ProductResponse>.Success(MapToResponse(product, quantity.Value))
             : Result<ProductResponse>.Failure(quantity.Error);
     }
 
@@ -141,19 +162,40 @@ public class ProductService : IProductService
             return Result<PaginatedProductResponse>.Failure(Error.Validation("Invalid pagination parameters."));
         if (category is { Length: > 100 })
             return Result<PaginatedProductResponse>.Failure(Error.Validation("category must be at most 100 characters."));
+
         var result = await _repository.GetPageAsync(category, page, pageSize);
 
-        // Live stock for the whole page in ONE gRPC call (not one call per product: avoids N+1)
+        // Live stock for the whole page in ONE gRPC call (avoids N+1)
         var quantities = await FetchQuantitiesFromInventoryAsync(result.Items.Select(p => p.Id));
         if (!quantities.IsSuccess) return Result<PaginatedProductResponse>.Failure(quantities.Error);
+
         var items = result.Items
             .Select(p => MapToResponse(p, quantities.Value.GetValueOrDefault(p.Id)))
             .ToList();
 
+        var totalPages = result.TotalItems == 0
+            ? 0
+            : (int)Math.Ceiling(result.TotalItems / (double)pageSize);
+
         return Result<PaginatedProductResponse>.Success(new PaginatedProductResponse(
-            result.TotalItems, page, pageSize,
-            (int)Math.Ceiling(result.TotalItems / (double)pageSize),
-            items));
+            result.TotalItems, page, pageSize, totalPages, items));
+    }
+
+    private async Task RollbackProductCreationAsync(Product product, string? uploadedImageUrl)
+    {
+        try
+        {
+            await _repository.RemoveAsync(product);
+        }
+        catch (Exception rollbackEx)
+        {
+            _logger.LogCritical(
+                rollbackEx,
+                "COMPENSATION_FAILED: Could not remove product {ProductId} after inventory initialization failure",
+                product.Id);
+        }
+
+        TryDeleteImage(uploadedImageUrl);
     }
 
     private string UploadsFolder => Path.Combine(_env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot"), "images");
@@ -196,24 +238,51 @@ public class ProductService : IProductService
         }
         catch
         {
-            File.Delete(path);
+            if (File.Exists(path)) File.Delete(path);
             throw;
         }
     }
 
-    private void DeleteImage(string url) => File.Delete(Path.Combine(UploadsFolder, Path.GetFileName(url)));
+    private void TryDeleteImage(string? imageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl)) return;
+
+        try
+        {
+            var fullPath = Path.Combine(UploadsFolder, Path.GetFileName(imageUrl));
+            if (File.Exists(fullPath))
+                File.Delete(fullPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to clean up uploaded image {ImageUrl}", imageUrl);
+        }
+    }
 
     private async Task<Result<int>> FetchQuantityFromInventoryAsync(Guid productId)
     {
         try
         {
-            var callOptions = new CallOptions().WithDeadline(DateTime.UtcNow.AddMilliseconds(1000));
             var response = await _inventoryClient.CheckQuantityAsync(
-                new CheckQuantityRequest { ProductId = productId.ToString() }, callOptions);
-            return Result<int>.Success(response.AvailableQuantity);
+                new CheckQuantityRequest { ProductId = productId.ToString() },
+                deadline: DateTime.UtcNow.Add(StockReadTimeout));
+
+            if (response.Item is null || !response.Item.Exists)
+            {
+                _logger.LogWarning(
+                    "Product {ProductId} has no stock row in inventory service; returning 0",
+                    productId);
+                return Result<int>.Success(0);
+            }
+
+            return Result<int>.Success(response.Item.AvailableQuantity);
         }
-        catch (RpcException)
+        catch (RpcException ex)
         {
+            _logger.LogWarning(
+                ex,
+                "Inventory CheckQuantity failed for product {ProductId} with status {StatusCode}",
+                productId, ex.StatusCode);
             return Result<int>.Failure(Error.Unavailable("The inventory service is unavailable."));
         }
     }
@@ -222,18 +291,48 @@ public class ProductService : IProductService
     // Missing stock maps to 0; an unavailable inventory service returns a typed failure.
     private async Task<Result<IReadOnlyDictionary<Guid, int>>> FetchQuantitiesFromInventoryAsync(IEnumerable<Guid> productIds)
     {
+        var uniqueIds = productIds.Distinct().Select(id => id.ToString()).ToList();
+        if (uniqueIds.Count == 0)
+            return Result<IReadOnlyDictionary<Guid, int>>.Success(new Dictionary<Guid, int>());
+
         var request = new CheckQuantitiesRequest();
-        request.ProductIds.AddRange(productIds.Select(id => id.ToString()));
-        if (request.ProductIds.Count == 0) return Result<IReadOnlyDictionary<Guid, int>>.Success(new Dictionary<Guid, int>());
+        request.ProductIds.AddRange(uniqueIds);
 
         try
         {
-            var callOptions = new CallOptions().WithDeadline(DateTime.UtcNow.AddMilliseconds(1000));
-            var response = await _inventoryClient.CheckQuantitiesAsync(request, callOptions);
-            return Result<IReadOnlyDictionary<Guid, int>>.Success(response.Items.ToDictionary(i => Guid.Parse(i.ProductId), i => i.AvailableQuantity));
+            var response = await _inventoryClient.CheckQuantitiesAsync(
+                request,
+                deadline: DateTime.UtcNow.Add(StockReadTimeout));
+
+            var quantities = new Dictionary<Guid, int>(response.Items.Count);
+            var missingCount = 0;
+
+            foreach (var item in response.Items)
+            {
+                if (!Guid.TryParse(item.ProductId, out var parsedId))
+                    continue;
+
+                if (!item.Exists)
+                    missingCount++;
+
+                quantities[parsedId] = item.AvailableQuantity;
+            }
+
+            if (missingCount > 0)
+            {
+                _logger.LogWarning(
+                    "{MissingCount} of {RequestedCount} products had no stock row in inventory service",
+                    missingCount, uniqueIds.Count);
+            }
+
+            return Result<IReadOnlyDictionary<Guid, int>>.Success(quantities);
         }
-        catch (RpcException)
+        catch (RpcException ex)
         {
+            _logger.LogWarning(
+                ex,
+                "Inventory CheckQuantities failed for {Count} products with status {StatusCode}",
+                uniqueIds.Count, ex.StatusCode);
             return Result<IReadOnlyDictionary<Guid, int>>.Failure(Error.Unavailable("The inventory service is unavailable."));
         }
     }
