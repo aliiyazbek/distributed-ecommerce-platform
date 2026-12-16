@@ -1,4 +1,3 @@
-using Shared.Results;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Modules.Users.Contracts;
@@ -19,7 +18,7 @@ public class LoggingAuthServiceDecorator : IAuthService
         _logger = logger;
     }
 
-    public async Task<Result<AuthResponse>> RegisterAsync(RegisterRequest request)
+    public async Task<(bool Success, AuthResponse? Data, string? Error)> RegisterAsync(RegisterRequest request)
     {
         _logger.LogInformation("Attempting to register user: {Email}", request.Email);
         var stopwatch = Stopwatch.StartNew();
@@ -29,15 +28,15 @@ public class LoggingAuthServiceDecorator : IAuthService
 
         stopwatch.Stop();
         
-        if (result.IsSuccess)
+        if (result.Success)
             _logger.LogInformation("Successfully registered user: {Email} in {ElapsedMilliseconds}ms", request.Email, stopwatch.ElapsedMilliseconds);
         else
-            _logger.LogWarning("Failed to register user: {Email}. Reason: {Error}", request.Email, result.Error.Detail);
+            _logger.LogWarning("Failed to register user: {Email}. Reason: {Error}", request.Email, result.Error);
 
         return result;
     }
 
-    public async Task<Result<AuthResponse>> LoginAsync(LoginRequest request)
+    public async Task<(bool Success, AuthResponse? Data, string? Error)> LoginAsync(LoginRequest request)
     {
         _logger.LogInformation("Login attempt for user: {Email}", request.Email);
         var stopwatch = Stopwatch.StartNew();
@@ -46,10 +45,10 @@ public class LoggingAuthServiceDecorator : IAuthService
 
         stopwatch.Stop();
 
-        if (result.IsSuccess)
+        if (result.Success)
             _logger.LogInformation("Successful login for user: {Email} in {ElapsedMilliseconds}ms", request.Email, stopwatch.ElapsedMilliseconds);
         else
-            _logger.LogWarning("Failed login attempt for user: {Email}. Reason: {Error}", request.Email, result.Error.Detail);
+            _logger.LogWarning("Failed login attempt for user: {Email}. Reason: {Error}", request.Email, result.Error);
 
         return result;
     }
