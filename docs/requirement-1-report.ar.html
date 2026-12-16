@@ -1,0 +1,446 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>تقرير المتطلب الأول ونتائج Apache JMeter</title><style>
+:root{color-scheme:light;--ink:#172a38;--accent:#18516a;--muted:#526574;--line:#d6e0e5}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#edf2f5;color:var(--ink);font:17px/1.85 "Segoe UI",Tahoma,Arial,sans-serif}
+main{max-width:1120px;margin:32px auto;background:#fff;padding:42px 52px;border:1px solid var(--line);border-radius:8px}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;max-width:1120px;margin:24px auto 0;padding:0 12px;color:var(--muted);font-size:14px}
+button{font:inherit;background:var(--accent);border:0;border-radius:5px;color:white;padding:9px 18px;cursor:pointer}
+h1{font-size:31px;line-height:1.55;margin:0 0 22px}h2{font-size:25px;margin-top:45px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--accent)}
+h3{font-size:20px;margin-top:28px}h1,h2,h3{break-after:avoid;scroll-margin-top:24px}p{margin:12px 0}li{margin:7px 0}
+a{color:#145876;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}code{font:14px/1.6 Consolas,"Courier New",monospace;background:#eff4f7;border-radius:3px;padding:2px 4px;unicode-bidi:isolate;overflow-wrap:anywhere}
+pre{background:#102632;color:#eff8fc;border-radius:6px;padding:18px 22px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;tab-size:4;text-align:left}
+pre code{padding:0;background:transparent;color:inherit;font-size:13px;overflow-wrap:anywhere}.table-scroll{overflow-x:auto;margin:18px 0}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.75}th,td{border:1px solid var(--line);padding:10px 12px;text-align:right;vertical-align:top;overflow-wrap:anywhere}
+th{background:#e8f0f4;color:#163f53;font-weight:650}tr:nth-child(even) td{background:#f8fafb}td a{font-size:13px;unicode-bidi:plaintext}
+thead{display:table-header-group}tr{break-inside:avoid}nav{background:#f5f8fa;border:1px solid var(--line);padding:15px 24px;margin:30px 0;border-radius:6px}nav ol{columns:2;column-gap:35px;font-size:14px;list-style:none;padding-inline-start:0}nav li{break-inside:avoid}
+.note{color:var(--muted);font-size:14px}footer{margin-top:42px;border-top:1px solid var(--line);padding-top:15px;color:var(--muted);font-size:13px}
+@media(max-width:760px){main{margin:12px;padding:22px 18px}.toolbar{margin:14px 12px}nav ol{columns:1}body{font-size:16px}h1{font-size:25px}table{font-size:13px}}
+@page{size:A4;margin:17mm 15mm}@media print{body{background:white;font-size:11pt;line-height:1.65}main{border:0;margin:0;max-width:none;padding:0}.toolbar,nav{display:none}h1{font-size:21pt}h2{font-size:16pt;margin-top:24pt}h3{font-size:13pt}table{font-size:8.5pt;line-height:1.5}th,td{padding:5pt}code{font-size:8.5pt}pre{background:#f1f5f7!important;color:#172a38!important;border:1px solid #d6e0e5;padding:9pt;break-inside:avoid}pre code{font-size:8pt}a{color:inherit}p{orphans:3;widows:3}.table-scroll{overflow:visible}}
+</style></head><body><div class="toolbar"><span>distributed-ecommerce-platform — 15 كانون الأول 2026</span><button onclick="window.print()">طباعة / حفظ PDF</button></div><main><h1 id="section-1">تقرير تعديلات المتطلب الأول: تصميم API والأمان</h1>
+<p>المشروع: <code dir="ltr">distributed-ecommerce-platform</code> — .NET 10، React، خدمة مخزون Node.js/gRPC، وDocker Compose.</p>
+<p>التاريخ: 15 كانون الأول 2026، وفق توقيت دمشق. المرجع قبل التعديل هو commit <code dir="ltr">584b389f97f9c4b39ddf6cd0e5688a9789bc400e</code>؛ وبعد التعديل هو الكود المحلي الحالي غير المثبّت بـcommit. تشمل المقارنة تعديلات المتطلب الأول من مرحلتي الإصلاح وإعادة الهيكلة، لا تاريخ تطوير المشروع كله.</p>
+<p>هذا التقرير يشرح سبب كل تغيير، الكود الجديد، أثره على المستدعين، نتائج الفحص، وكيفية تطبيق الاختبارات عملياً في Apache JMeter. قيم الأسرار القديمة محجوبة ولا يعيد التقرير نشرها.</p>
+<nav aria-label="فهرس التقرير"><strong>فهرس التقرير</strong><ol><li><a href="#section-2">1. النتيجة الأساسية وحدود نسبة التحسين</a></li><li><a href="#section-4">2. منهج المقارنة وما يدخل في نطاق التقرير</a></li><li><a href="#section-5">3. مقارنة شاملة قبل وبعد</a></li><li><a href="#section-6">4. شرح ErrorType وError وResult من الصفر</a></li><li><a href="#section-10">5. كيف يتحول Result إلى رد HTTP</a></li><li><a href="#section-11">6. المصادقة وخيارات JWT</a></li><li><a href="#section-12">7. الصلاحيات الافتراضية وصلاحيات الطلب</a></li><li><a href="#section-13">8. خدمات الطلبات والحفاظ على المعاملات والـOutbox</a></li><li><a href="#section-14">9. خدمات المنتجات والتحقق من الصور</a></li><li><a href="#section-15">10. الإشعارات وخيارات SMTP</a></li><li><a href="#section-16">11. المسارات النهائية والتوافق</a></li><li><a href="#section-17">12. rate limiting والترويسات وترتيب pipeline</a></li><li><a href="#section-18">13. React والسكربتات واختبارات الواجهة</a></li><li><a href="#section-19">14. الكود النظيف والتحذيرات</a></li><li><a href="#section-20">15. تطبيق Apache JMeter خطوة بخطوة</a></li><li><a href="#section-25">16. التحقق من Nginx وعدم الخلط مع API محلية</a></li><li><a href="#section-26">17. صيغ نسب التحسين وحدود استخدامها</a></li><li><a href="#section-27">18. التوافق مع المتطلبات 2 إلى 6</a></li><li><a href="#section-28">19. قائمة كل الملفات المعدّلة وشرح دورها</a></li><li><a href="#section-39">20. أدلة الفحص وإعادة التوليد</a></li><li><a href="#section-41">21. مراجع Apache JMeter</a></li></ol></nav><h2 id="section-2">1. النتيجة الأساسية وحدود نسبة التحسين</h2>
+<p>التحسين الأساسي هو توحيد عقد الأخطاء، إغلاق مسار إرسال البريد أمام غير المسؤول، منع الصور غير المسموحة، والتحقق من إعدادات JWT عند التشغيل. أضيفت بنية نتائج typed وصلاحيات مبنية على مورد الطلب. بقيت أجسام الردود الناجحة دون غلاف جديد، وبقيت aliases للمسارات القديمة.</p>
+<p>قياس السرعة منفصل عن قياس المطابقة. نجاح اختبارات الأمان لا يعني أن التطبيق أصبح أسرع بالنسبة نفسها، ولا يمكن تحويل عدد الملفات المعدّلة إلى نسبة جودة شاملة. نتائج JMeter أدناه فعلية، بما فيها أي تراجع أو فرق صغير لا يكفي لإثبات تحسّن مستقر.</p>
+<div class="table-scroll"><table><thead><tr><th>مقياس فعلي</th><th>قبل</th><th>بعد</th><th>تفسير النتيجة</th></tr></thead><tbody>
+<tr><td>مطابقة الحالة كاملة، status وschema والترويسات</td><td>0/32</td><td>32/32</td><td>+100 نقطة مئوية ضمن العقد المختبر فقط</td></tr>
+<tr><td>كود HTTP المتوقع وحده</td><td>17/32، أي 53.125%</td><td>32/32، أي 100%</td><td>+46.875 نقطة مئوية؛ يشمل توجيه المسارات أيضاً</td></tr>
+<tr><td>ProblemDetails المستوفي لكل الحقول والترويسات الخاصة به</td><td>0/30</td><td>30/30</td><td>ليس معناه أن النسخة القديمة لم تستعمل ProblemDetails في أي موضع</td></tr>
+<tr><td>مجموعة الترويسات المطلوبة كاملة</td><td>0/32</td><td>32/32</td><td>الترويسات الجديدة تدخل في هذا الفحص</td></tr>
+<tr><td>فحوص C# الحالية</td><td>مشروع الفحص لم يكن موجوداً</td><td>31/31</td><td>لا تُحسب نسبة زيادة من أساس صفر</td></tr>
+<tr><td>اختبارات frontend</td><td>19/19</td><td>22/22</td><td>+3 حالات، أي +15.79% في العدد</td></tr>
+<tr><td>تحذيرات compilation المحددة</td><td>6</td><td>0</td><td>انخفاض 100%؛ NuGet audit مستبعد من هذا العدد</td></tr>
+<tr><td>أخطاء قراءات الأداء</td><td>0/1500</td><td>0/1500</td><td>جميع العينات المقاسة ناجحة</td></tr>
+<tr><td>وسيط متوسط زمن الجولة، ms</td><td>7.556</td><td>7.708</td><td>تراجع مقاس 2.01%</td></tr>
+<tr><td>وسيط p50 للجولات، ms</td><td>7.000</td><td>8.000</td><td>تراجع مقاس 14.29%</td></tr>
+<tr><td>وسيط p95 للجولات، ms</td><td>9.000</td><td>9.000</td><td>دون تغير مقاس</td></tr>
+<tr><td>وسيط p99 للجولات، ms</td><td>13.000</td><td>11.000</td><td>تحسن مقاس 15.38%</td></tr>
+<tr><td>وسيط throughput، طلب/ثانية</td><td>222.618</td><td>223.015</td><td>تحسن مقاس 0.18%</td></tr>
+</tbody></table></div>
+<p>الأرقام الصغيرة والفروق بين percentiles متأثرة بعينة قصيرة ودقة التسجيل بالميلي ثانية. ارتفاع p50 من 7 إلى 8ms لا يبرر تعميم تراجع 14.29% على النظام كله، كما أن تحسّن p99 من 13 إلى 11ms لا يبرر تعميم تسريع 15.38% عليه. لا يوجد دليل كافٍ هنا على تسريع عام.</p>
+<h3 id="section-3">الجولات الأصلية</h3>
+<div class="table-scroll"><table><thead><tr><th>الجولة</th><th>العينات</th><th>متوسط ms</th><th>p50 ms</th><th>p95 ms</th><th>p99 ms</th><th>طلب/ثانية</th><th>فشل</th></tr></thead><tbody>
+<tr><td>قبل 1</td><td>500</td><td>9.494</td><td>9</td><td>12</td><td>24</td><td>217.865</td><td>0</td></tr>
+<tr><td>قبل 2</td><td>500</td><td>7.556</td><td>7</td><td>9</td><td>13</td><td>222.618</td><td>0</td></tr>
+<tr><td>قبل 3</td><td>500</td><td>7.224</td><td>7</td><td>9</td><td>10</td><td>225.938</td><td>0</td></tr>
+<tr><td>بعد 1</td><td>500</td><td>9.026</td><td>9</td><td>11</td><td>15</td><td>217.770</td><td>0</td></tr>
+<tr><td>بعد 2</td><td>500</td><td>7.708</td><td>8</td><td>9</td><td>11</td><td>223.015</td><td>0</td></tr>
+<tr><td>بعد 3</td><td>500</td><td>7.314</td><td>7</td><td>9</td><td>10</td><td>224.517</td><td>0</td></tr>
+</tbody></table></div>
+<h2 id="section-4">2. منهج المقارنة وما يدخل في نطاق التقرير</h2>
+<p>أُخرجت نسخة مستقلة من Git HEAD داخل مجلد تشغيل مؤقت، وبُنيت دون تبديل فرع العمل أو تعديل ملفات التطبيق الأصلية. شُغّلت النسخة السابقة على المنفذ <code dir="ltr">5180</code> والنسخة الحالية على <code dir="ltr">5181</code> خلال القياس فقط. استعملتا إعداد Development نفسه، قاعدة البيانات والـread replica وRedis نفسها، وإعدادات الكاش نفسها. عُطّل اتصال RabbitMQ في العمليتين المعزولتين بالقدر نفسه لمنع استهلاك رسائل أو نشرها خلال اختبارات القراءة.</p>
+<p>أثبت فحص SHA-256 أن جسم استجابة قائمة الطلبات المستخدم للمقارنة متطابق حرفياً بين النسختين. كانت العينة تتضمن ثلاثة طلبات و<code dir="ltr">hasNextPage=false</code>. طلب الأداء هو <code dir="ltr">GET /api/v1/orders?page=1&amp;pageSize=20</code>، وليس طلباً يختلف نجاحه بين النسختين.</p>
+<p>لكل نسخة ثلاث جولات؛ في كل جولة 30 طلب إحماء مستبعدة من الحساب، ثم 10 مستخدمين متزامنين × 50 تكراراً = 500 طلب مقاس. الترتيب متوازن: قبل، بعد، بعد، قبل، قبل، بعد. استُخدم وسيط قيم الجولات، وnearest-rank لحساب percentiles. إجمالي الطلبات المقاسة للأداء 3000، والإحماء 180. تهيئة JMeter ليست عينة أداء.</p>
+<p>هذا قياس استكشافي قصير على جهاز واحد وبناء Debug، وليس اختبار سعة إنتاجية أو دليلاً إحصائياً على فرق صغير. Ramp-up مدته ثانيتان داخل الفترة المقاسة يؤثر بقوة على throughput في هذه الجولات القصيرة. الجولات أطول من ذلك وبناء Release وبيئة ثابتة لازمة لاستنتاج سعة أو فروق صغيرة بثقة. لا يشمل قياس قبل/بعد كلفة Nginx، ولا إرسال بريد، ولا إنشاء طلبات شراء، ولا قياس واجهة React أو render في المتصفح.</p>
+<p>كان هناك تعديل في <code dir="ltr">inventory-service/package-lock.json</code> وصورة جديدة ضمن <code dir="ltr">src/Host/wwwroot/images/</code> لم ننشئهما في الإصلاح السابق؛ استُبعدا من نسبة التغييرات المنسوبة للعمل. لم تُجرَ إعادة كتابة لتاريخ Git، ولم يُنشأ commit أو نشر للتعديلات.</p>
+<h2 id="section-5">3. مقارنة شاملة قبل وبعد</h2>
+<div class="table-scroll"><table><thead><tr><th>المجال</th><th>قبل التعديل</th><th>بعد التعديل</th><th>الأثر العملي</th></tr></thead><tbody>
+<tr><td>نتائج الخدمات</td><td>tuples في المصادقة والطلبات، وnull أو exceptions في المنتجات</td><td><code dir="ltr">Result&lt;T&gt;</code> مع <code dir="ltr">Error</code> و<code dir="ltr">ErrorType</code></td><td>المستدعي يعرف هل النتيجة نجاح أو خطأ وما نوعه دون تحليل نص الرسالة</td></tr>
+<tr><td>أخطاء API</td><td>خليط من <code dir="ltr">Message</code> وProblemDetails وردود فارغة</td><td>عقد RFC 9457 موحّد مع correlationId</td><td>يمكن للواجهة والاختبارات استعمال محلّل أخطاء واحد</td></tr>
+<tr><td>الإشعارات اليدوية</td><td>لم يكن هناك قيد Admin على الكنترولر</td><td><code dir="ltr">[Authorize(Roles = &quot;Admin&quot;)]</code></td><td>401 للمجهول و403 للزبون قبل تنفيذ الإرسال</td></tr>
+<tr><td>البريد</td><td>عناوين شخصية وإعداد SMTP وكلمة مرور ضمن المصدر</td><td><code dir="ltr">IOptions&lt;SmtpOptions&gt;</code>، وToEmail إلزامي</td><td>فصل بيانات النشر عن منطق العمل ومنع الوجهة الافتراضية الشخصية</td></tr>
+<tr><td>JWT</td><td>مفتاح fallback قد يُستعمل خارج Development؛ issuer/audience غير مفحوصين</td><td>خيارات متحقّق منها عند البدء مع issuer/audience/lifetime</td><td>يفشل التشغيل بإعداد مفتاح ناقص أو قصير، وتُرفض التوكنات الموجّهة لجهة أخرى</td></tr>
+<tr><td>السياسة الافتراضية</td><td>الاعتماد على وضع Authorize في كل مورد</td><td>FallbackPolicy تطلب مصادقة، والاستثناءات صريحة</td><td>يقل احتمال نسيان حماية endpoint جديد</td></tr>
+<tr><td>ملكية الطلب</td><td>شرط inline يفحص المالك أو Admin</td><td>Resource-based authorization handler</td><td>القاعدة نفسها أصبحت مستقلة وقابلة لإعادة الاستعمال والفحص</td></tr>
+<tr><td>صلاحيات المنتجات والطلبات</td><td>معظم قيود Admin/Customer موجودة أصلاً</td><td>بقيت القيود مع فحوص رجعية</td><td>هذه حماية محفوظة؛ لا يُنسب إنشاؤها كله للتعديل الجديد</td></tr>
+<tr><td>مسارات Users</td><td><code dir="ltr">/api/users/*</code> فقط</td><td><code dir="ltr">/api/v1/users/*</code> مع aliases قديمة</td><td>اتساق versioning دون كسر السكربتات القديمة</td></tr>
+<tr><td>إنشاء منتج</td><td><code dir="ltr">/api/v1/products/CreateProduct</code></td><td><code dir="ltr">/api/v1/products</code> مع alias</td><td>اسم مورد REST، دون إلزام كل عميل قديم بالترقية فوراً</td></tr>
+<tr><td>إنشاء مستخدم</td><td><code dir="ltr">CreatedAtAction</code> يشير إلى Login</td><td>201 وجسم المصادقة دون Location مضلّل</td><td>تسجيل الدخول ليس عنوان مورد مستخدم أنشئ للتو</td></tr>
+<tr><td>رفع الصور</td><td>Create يفحص وجود صورة؛ اسم الحفظ يحتوي اسم العميل</td><td>حد 5MB، امتداد وتوقيع محتوى، واسم GUID</td><td>رفض HTML/SVG والامتداد المزوّر، وعدم إدخال اسم العميل في مسار الحفظ</td></tr>
+<tr><td>تعطل المخزون</td><td>قد يظهر كمخزون صفر في القراءة أو exception 500 عند الإنشاء</td><td><code dir="ltr">Unavailable</code> يترجم إلى 503</td><td>الفصل بين انعدام الكمية وتعذر قراءة الكمية</td></tr>
+<tr><td>نقص المخزون</td><td>غالباً 400 مع نص خطأ</td><td>409 مع الحفاظ على نص النقص الذي تقرؤه السلة</td><td>خطأ conflict واضح مع بقاء رسالة المنتج والكمية قابلة للتحليل</td></tr>
+<tr><td>rate limit</td><td>المسار القديم لتسجيل الدخول مغطى موزّعاً، والتغطية الأخرى تعتمد على المحدد المحلي</td><td>تحديد المشغّل من endpoint وغطاء canonical/legacy للتسجيل والدخول</td><td>aliases لا توفر عدّادات مستقلة للالتفاف على الحد</td></tr>
+<tr><td>الترويسات</td><td>nosniff وDENY مع كتابة مبكرة</td><td>OnStarting مع Referrer وPermissions Policy</td><td>تبقى الترويسات على الردود الناجحة والأخطاء</td></tr>
+<tr><td>Swagger</td><td>تحذيرات AddMvc وApiExplorer، وversion placeholders</td><td>AddMvc وApiExplorer ومسارات lowercase</td><td>توثيق <code dir="ltr">/api/v1/...</code> قابل للتجربة مباشرة</td></tr>
+<tr><td>كيانات Users</td><td>تحذير حجب CreatedAt وثلاثة nullable warnings</td><td>استعمال CreatedAt الموروث وتهيئة EF صريحة</td><td>اختفاء تحذيرات الكيانات دون تغيير مخطط قاعدة البيانات</td></tr>
+</tbody></table></div>
+<h2 id="section-6">4. شرح ErrorType وError وResult من الصفر</h2>
+<h3 id="section-7">ErrorType.cs</h3>
+<p>الـenum يحصر الأخطاء المتوقعة بست فئات. لا يُرسل enum مباشرة للعميل؛ يفهمه التطبيق ويحوّله إلى HTTP status في مكان واحد.</p>
+<div class="table-scroll"><table><thead><tr><th>ErrorType</th><th>HTTP</th><th>متى يُستعمل</th></tr></thead><tbody>
+<tr><td>Validation</td><td>400</td><td>قيمة أو صفحة أو صورة غير صحيحة</td></tr>
+<tr><td>Unauthorized</td><td>401</td><td>فشل تسجيل الدخول أو غياب هوية صالحة</td></tr>
+<tr><td>Forbidden</td><td>403</td><td>هوية صحيحة دون إذن على العملية أو المورد</td></tr>
+<tr><td>NotFound</td><td>404</td><td>طلب أو منتج غير موجود</td></tr>
+<tr><td>Conflict</td><td>409</td><td>بريد مكرر أو تعارض مخزون</td></tr>
+<tr><td>Unavailable</td><td>503</td><td>تعذر الاعتماد على خدمة المخزون</td></tr>
+</tbody></table></div>
+<h3 id="section-8">Error.cs</h3>
+<p><code dir="ltr">Error</code> هو <code dir="ltr">sealed record</code> غير قابل لتغيير خصائصه positional بعد إنشائه. يحمل <code dir="ltr">Type</code> و<code dir="ltr">Title</code> و<code dir="ltr">Detail</code>. الدوال مثل <code dir="ltr">Error.Conflict(detail)</code> توفّر عنواناً ونوعاً ثابتين، بينما تترك التفاصيل المناسبة لمنطق الخدمة. لا تُستخدم حالة HTTP وحدها لاستنتاج معنى الخطأ من نص حر.</p>
+<pre dir="ltr"><code>return Result&lt;AuthResponse&gt;.Failure(
+    Error.Conflict(&quot;Email is already registered.&quot;));</code></pre>
+<h3 id="section-9">Result.cs</h3>
+<p><code dir="ltr">Result&lt;T&gt;</code> كلاس مغلق constructors فيه private. <code dir="ltr">Success(value)</code> ينتج حالة نجاح، و<code dir="ltr">Failure(error)</code> ينتج حالة فشل. <code dir="ltr">_value</code> و<code dir="ltr">_error</code> حقول readonly، و<code dir="ltr">IsSuccess</code> property للقراءة فقط.</p>
+<pre dir="ltr"><code>namespace Shared.Results;
+
+public sealed class Result&lt;T&gt;
+{
+    private readonly T? _value;
+    private readonly Error? _error;
+
+    private Result(T value) { IsSuccess = true; _value = value; }
+    private Result(Error error) { _error = error ?? throw new ArgumentNullException(nameof(error)); }
+
+    public bool IsSuccess { get; }
+    public T Value =&gt; IsSuccess ? _value! : throw new InvalidOperationException(&quot;A failed result has no value.&quot;);
+    public Error Error =&gt; !IsSuccess ? _error! : throw new InvalidOperationException(&quot;A successful result has no error.&quot;);
+    public static Result&lt;T&gt; Success(T value) =&gt; new(value);
+    public static Result&lt;T&gt; Failure(Error error) =&gt; new(error);
+}</code></pre>
+<p>في النجاح تُقرأ <code dir="ltr">Value</code> فقط، وفي الفشل تُقرأ <code dir="ltr">Error</code> فقط. الوصول للخاصية غير المناسبة يرمي <code dir="ltr">InvalidOperationException</code> لاكتشاف خطأ برمجي في المستدعي؛ هذا مختلف عن رمي exception عند كل خطأ تجاري متوقع. <code dir="ltr">Failure(null)</code> ممنوع. هناك استعمال داخلي صحيح لـ<code dir="ltr">Result&lt;string?&gt;.Success(null)</code> عند عدم تقديم صورة في تحديث منتج، لذلك لا يُفسّر null وحده على أنه فشل.</p>
+<p>قبل: يفك الكنترولر <code dir="ltr">(success, data, error)</code>، أو يستنتج NotFound من null. بعد: يفحص <code dir="ltr">IsSuccess</code>، ثم يقرأ الطرف المناسب. قيمة <code dir="ltr">T</code> تحدد شكل النجاح في وقت الترجمة، ونوع Error يحدد ترجمة الفشل.</p>
+<h2 id="section-10">5. كيف يتحول Result إلى رد HTTP</h2>
+<p><code dir="ltr">BaseController.ToActionResult&lt;T&gt;</code> يعيد <code dir="ltr">Ok(result.Value)</code> عند النجاح، لذلك لم يُضف كائن Result أو حقول IsSuccess إلى JSON الذي تعتمد عليه React. عند الفشل يستدعي <code dir="ltr">ApiProblem.StatusCode</code> ويستعمل Title وDetail من Error.</p>
+<pre dir="ltr"><code>protected IActionResult ToActionResult&lt;T&gt;(Result&lt;T&gt; result)
+{
+    if (result.IsSuccess) return Ok(result.Value);
+    return ProblemResponse(ApiProblem.StatusCode(result.Error.Type),
+        result.Error.Title, result.Error.Detail);
+}</code></pre>
+<p>عمليات الإنشاء تحتفظ بـ201: يفحص الكنترولر النجاح أولاً ويعيد CreatedAtAction للمنتج والطلب، أو 201 مباشراً للتسجيل؛ أما الفشل فيمر بالمحوّل نفسه. لا تُختزل كل العمليات إلى 200 لمجرد وجود helper موحّد.</p>
+<p><code dir="ltr">ApiProblem.Create</code> يضع <code dir="ltr">type=about:blank</code> و<code dir="ltr">status</code> و<code dir="ltr">title</code> و<code dir="ltr">detail</code> و<code dir="ltr">instance</code> وهو path دون query string. يضيف <code dir="ltr">correlationId</code> من سياق الطلب، ويكتبه JsonSerializer كحقل أعلى JSON وفق أسلوب extensions في ProblemDetails. <code dir="ltr">WriteAsync</code> يحدد <code dir="ltr">application/problem+json</code> للميدلوير والـexception handler.</p>
+<pre dir="ltr"><code>{
+  &quot;type&quot;: &quot;about:blank&quot;,
+  &quot;title&quot;: &quot;Forbidden&quot;,
+  &quot;status&quot;: 403,
+  &quot;detail&quot;: &quot;You can only view your own orders.&quot;,
+  &quot;instance&quot;: &quot;/api/v1/orders/ORDER_ID&quot;,
+  &quot;correlationId&quot;: &quot;jmeter-requirement-1&quot;
+}</code></pre>
+<p>التحقق الآلي من ModelState وFluentValidation يضيف <code dir="ltr">errors</code> كخريطة اسم الحقل إلى رسائله، دون الاستغناء عن الحقول العامة. <code dir="ltr">UseStatusCodePages</code> يغطي الردود الفارغة كـ404/405. أحداث JWT تكتب 401/403 صراحة، ومحدد المعدل يكتب 429، وGlobalExceptionHandler يكتب 500 آمناً. لا تعني معالجة الفئات الست أن 429 و500 اختفتا؛ هاتان حالتا بنية تحتية خارج ErrorType التجاري.</p>
+<h2 id="section-11">6. المصادقة وخيارات JWT</h2>
+<p>أصبح <code dir="ltr">AuthService</code> و<code dir="ltr">IAuthService</code> والـlogging decorator يعيدون <code dir="ltr">Task&lt;Result&lt;AuthResponse&gt;&gt;</code>. البريد المكرر Conflict، والبيانات الخاطئة Unauthorized، والنجاح هو AuthResponse المعتاد. بقي hashing بكلمة المرور عبر BCrypt، وتعيين دور Customer في التسجيل، ونشر حدث تسجيل المستخدم كما كان.</p>
+<p>يعتمد AuthService الآن على <code dir="ltr">IOptions&lt;JwtOptions&gt;</code> بدلاً من مفتاح ثابت داخله. ويستخدم المفتاح نفسه في إصدار التوكن والتحقق منه في Program. التوقيع يستعمل UTF-8 وHS256، والتوكن يضم issuer وaudience ووقت الانتهاء المحدد بالدقائق.</p>
+<div class="table-scroll"><table><thead><tr><th>خيار</th><th>القيمة الافتراضية / قاعدة التحقق</th></tr></thead><tbody>
+<tr><td><code dir="ltr">Jwt:Key</code></td><td>فارغ في options؛ 32 حرفاً على الأقل؛ fallback معروف فقط عند Development ومفتاح غير معطى</td></tr>
+<tr><td><code dir="ltr">Jwt:Issuer</code></td><td><code dir="ltr">ecommerce-api</code>، ولا يقبل قيمة بيضاء</td></tr>
+<tr><td><code dir="ltr">Jwt:Audience</code></td><td><code dir="ltr">ecommerce-clients</code>، ولا يقبل قيمة بيضاء</td></tr>
+<tr><td><code dir="ltr">Jwt:ExpirationMinutes</code></td><td>120، والمجال المقبول 1 إلى 1440</td></tr>
+</tbody></table></div>
+<p>ترتيب <code dir="ltr">BindConfiguration → PostConfigure → Validate → ValidateOnStart</code> يعني ربط الإعدادات، إضافة default التطوير عند الحاجة، ثم فحصها قبل قبول الخدمة للطلبات. <code dir="ltr">ValidateOnStart</code> يرمي OptionsValidationException عند الفشل. تم بالفعل التحقق من رفض تشغيل Production دون مفتاح وبمفتاح قصير في مرحلة الإصلاح.</p>
+<p><code dir="ltr">ValidateIssuer</code> و<code dir="ltr">ValidateAudience</code> صارا true. <code dir="ltr">ValidateLifetime=true</code> و<code dir="ltr">ClockSkew=0</code> كانا موجودين وأُبقيا. <code dir="ltr">OnTokenValidated</code> يرفض subject لا يمكن قراءته كـGuid قبل أن يصل إلى Guid.Parse في منطق الطلبات. نتيجة ذلك تحتاج التوكنات الصادرة قبل إدراج issuer/audience إلى تسجيل دخول جديد؛ هذه نتيجة مقصودة لتقوية التحقق، وليست دعوى أن كل توكن قديم سيبقى صالحاً.</p>
+<p><code dir="ltr">OnMessageReceived</code> بقي يقبل <code dir="ltr">access_token</code> في query على <code dir="ltr">/hubs</code> فقط حتى يعمل SignalR. وضع التوكن في query لواجهات REST لا يقوم مقام Authorization header. لا تُنسخ مفاتيح الإنتاج أو التوكنات إلى تقارير JMeter.</p>
+<h2 id="section-12">7. الصلاحيات الافتراضية وصلاحيات الطلب</h2>
+<p><code dir="ltr">FallbackPolicy</code> تتطلب مستخدماً مسجلاً لأي endpoint لا يحدد سياسة خاصة. Login وRegister عليهما AllowAnonymous صريح، ويشمل ذلك المسارين canonical والقديم لأنهما يوجهان إلى الـaction نفسه. Swagger داخل Development وstatic files تسبقان المصادقة في pipeline. <code dir="ltr">/metrics</code> معلّم AllowAnonymous داخلياً؛ حجب الوصول الخارجي له يقع في Nginx.</p>
+<p>القيود التجارية محفوظة: إنشاء الطلب Customer؛ تغيير الحالة Admin؛ إنشاء/تعديل المنتج Admin؛ إرسال الإشعارات Admin. معاني 401 و403 مفصولة: الأول لهوية غائبة/غير صالحة، والثاني لهوية صالحة دون إذن.</p>
+<p><code dir="ltr">OrderOwnerOrAdminRequirement</code> يمثل الشرط. <code dir="ltr">OrderOwnerOrAdminHandler</code> يستقبل <code dir="ltr">OrderResponse</code> ويتحقق أن المستخدم مصادق، ثم يسمح للـAdmin أو للـGuid المطابق لـresource.UserId. لا يوجد fallback يسمح عند غياب claim أو فشل parsing.</p>
+<pre dir="ltr"><code>var access = await authorization.AuthorizeAsync(
+    User, result.Value, new OrderOwnerOrAdminRequirement());</code></pre>
+<p>في <code dir="ltr">OrdersController.GetOrder</code> تُحمّل النتيجة أولاً؛ إن كانت NotFound يعاد 404. وإلا تُفحص الصلاحية على المورد الفعلي، ويعاد 403 ProblemDetails للزبون الآخر. قبل التعديل كانت قاعدة المالك موجودة شرطاً inline؛ التحسين هنا هو فصلها وتنظيم فحصها، لا اكتشاف أن كل طلب كان متاحاً لكل مستخدم.</p>
+<p>قائمة الطلبات بقيت مقيّدة بـUserId للزبون وتعرض الكل للـAdmin. الـhandler لا يستبدل هذا الفلتر على القائمة.</p>
+<h2 id="section-13">8. خدمات الطلبات والحفاظ على المعاملات والـOutbox</h2>
+<p>جميع دوال IOrderService والـdecorator والخدمة أصبحت typed، بما فيها القائمة. المنتج المفقود في طلب الشراء NotFound، ونقص المخزون Conflict، وانقطاع gRPC Unavailable. بقي نص نقص المخزون من نمط <code dir="ltr">Insufficient stock for &#x27;name&#x27;. Requested: N, Available: M.</code> حتى تستمر السلة في معرفة المنتج والكمية المتاحة.</p>
+<p>حجز كل عناصر الطلب ما زال نداء gRPC واحداً مع OrderId كمفتاح idempotency. عند timeout أو RpcException يستدعي الكود ReleaseOrder بشكل دفاعي لأن الحجز قد يكون نُفّذ قبل ضياع الرد. حفظ الطلب ورسالة Outbox ما زالا في معاملة قاعدة البيانات نفسها، ثم يُستدعى OutboxSignal للإيقاظ السريع. عند فشل الحفظ يبقى تحرير الحجز، لكن يعاد رمي الخطأ غير المتوقع للـglobal handler ليخرج 500 بدلاً من تصنيفه 400 خطأ عميل.</p>
+<p><code dir="ltr">GetOrder</code> و<code dir="ltr">GetOrders</code> ما زالا يستعملان ReadRouter والسياق المقروء والـprimary وفق سياسة read-your-writes. لم تتبدل بنية Outbox أو routing keys أو عقود الرسائل أو payloads التي يتوقعها EmailWorker وSignalR. عند تعديل الحالة يُستخدم TryParse وIsDefined بدلاً من افتراض أن الخدمة لا تستدعى إلا بعد validator، ولا يُنشر حدث عند تكرار الحالة نفسها.</p>
+<h2 id="section-14">9. خدمات المنتجات والتحقق من الصور</h2>
+<p><code dir="ltr">IProductService</code> وProductService والـdecorator تعيد Result لكل من الإنشاء والتعديل والتفصيل والقائمة. المنتج المفقود NotFound، وفشل التهيئة التجارية Conflict، وتعذر gRPC Unavailable. عُزلت أخطاء المجال المتوقعة عن exceptions غير المتوقعة في التخزين.</p>
+<p>القراءة من ProductRepository والـcaching decorator بقيت كما هي؛ المخزون الحي يُقرأ بنداء gRPC منفرد أو batch للقائمة. عند تعذر المخزون أصبح الرد 503 بدلاً من تخمين AvailableQuantity=0. هذا تغيير معلن في السلوك عند التعطل، والواجهة تتعامل مع 503 على أنه unavailable. ليست كل قيمة صفر دليلاً على فشل، ولا ينبغي إظهار نفاد مخزون لم تتم قراءته.</p>
+<p><code dir="ltr">ProductImage.IsValid</code> يطبّق ثلاث طبقات معاً:</p>
+<ol>
+<li>الحجم أكبر من صفر ولا يتجاوز <code dir="ltr">5 * 1024 * 1024</code> bytes، أي 5 MiB التي تسميها الرسائل 5 MB.</li>
+<li>الامتداد بعد تحويله إلى lowercase يجب أن يكون jpg أو jpeg أو png أو webp.</li>
+<li>محتوى الملف يطابق توقيع الامتداد: JPEG يبدأ FF D8 FF؛ PNG يطابق التوقيع الكامل من 8 bytes؛ WebP يبدأ RIFF ثم WEBP عند offset 8.</li>
+</ol>
+<p>CreateProductRequestValidator يطلب صورة ويطبّق الفحص مع Cascade Stop، أما UpdateProductRequestValidator فيسمح بعدم إعطاء صورة ويطبق الفحص إن أعطيت. لا تكفي قيمة Content-Type التي يكتبها العميل، ولا مجرد تسمية الملف png.</p>
+<p><code dir="ltr">SaveImageAsync</code> يفحص مرة أخرى عند حد الحفظ لحماية الاستدعاءات التي قد تتجاوز MVC. اسم الحفظ يصبح GUID مع الامتداد المتحقق منه فقط. الاسم الأصلي يُستخدم لمعرفة الامتداد، ولا يُدمج في اسم الملف أو مجلده.</p>
+<pre dir="ltr"><code>var fileName = $&quot;{Guid.NewGuid()}{Path.GetExtension(image.FileName).ToLowerInvariant()}&quot;;</code></pre>
+<p>يُكتب الملف بـCreateNew ويُنسخ على دفعات مع عدّ bytes فعلي. إذا تجاوز المنقول الحد أو الطول المعلن، أو خالفه، يُحذف الملف الجزئي وتعود Validation. عند فشل قاعدة البيانات تُنظّف الصورة الجديدة قبل إعادة رمي الخطأ؛ وعند تعطل تهيئة المخزون يُزال المنتج عبر مسار rollback وتُحذف صورته الجديدة. تحديث المنتج يفحص المخزون قبل تعديل البيانات المحفوظة.</p>
+<p>هذا فحص نوع وحجم وتوقيع، وليس فاحص برمجيات خبيثة أو إعادة ترميز كاملة للصورة. لذلك لا تصح عبارة «كل ملف يمر بهذا الفحص آمن تماماً». لم يُضف image decoder أو antivirus أو مكتبة NuGet جديدة لهذا الغرض.</p>
+<h2 id="section-15">10. الإشعارات وخيارات SMTP</h2>
+<p>NotificationsController مؤمّن بدور Admin. عقد SendEmailRequest يتطلب ToEmail صحيحاً عبر Required وEmailAddress، ويزيل عنوان الاستقبال الاحتياطي الشخصي. استجابة النجاح تستمر بإرجاع Message وSender وRecipient، لكن Sender يأتي من options.</p>
+<p>SmtpOptions يربط Host وPort وFromAddress وEnableSsl وUserName وPassword والوجهة الاختيارية للإعلانات. alias باسم From يدعم إعداد Smtp:From السابق. IsValid يفحص المضيف والمنفذ وصحة عنوان المرسل ووجود كلمة المرور عند ضبط username وصحة وجهة الإعلان إن ضُبطت. الخيارات تسجّل بـValidateOnStart.</p>
+<p>أولوية الإعداد: Email أولاً، ثم Smtp القديم، ثم Notifications:Smtp بأعلى أولوية. <code dir="ltr">Email:Security=None</code> يعطل STARTTLS في هذه الخدمة، والقيم الأخرى تفعّله؛ هذا تكييف لـSystem.Net.Mail، وليس ادعاء دعم جميع أوضاع MailKit كـimplicit TLS. EmailWorker ما زال يملك نظام إرسال مستقل ولم يُستبدل.</p>
+<p>NotificationService يعتمد IOptions ويهيئ SmtpClient من الإعدادات، ولا يستعمل Windows default credentials. يضيف NetworkCredential فقط عند وجود username. الرسالة والعميل كلاهما يُغلقان بـusing. تغيّر logging decorator ليعلن نجاح الإرسال بعد اكتماله فعلاً. ProductCreatedEventHandler يقرأ وجهة الإعلان من options، ويتجاوز الإرسال عند عدم ضبطها؛ لا يختار شخصاً افتراضياً.</p>
+<p>appsettings المحلي يربط البريد بـMailpit على localhost:1025، وCompose يمرر mailpit:1025 لنسخ API، دون تغيير متغيرات EmailWorker. أي كلمة مرور SMTP ينبغي أن تأتي من بيئة التشغيل أو user secrets.</p>
+<p>إزالة السر من ملفات العمل لا تزيل نسخته القديمة من تاريخ Git. لذلك تُذكر هنا حقيقة وجود اعتماد SMTP سابق محجوب، ويجب إلغاء ذلك الاعتماد عند مزود البريد إن لم يكن أُلغي؛ لم تُعد كتابة history في هذا العمل.</p>
+<h2 id="section-16">11. المسارات النهائية والتوافق</h2>
+<div class="table-scroll"><table><thead><tr><th>العملية</th><th>المسار canonical</th><th>التوافق أو الصلاحية</th></tr></thead><tbody>
+<tr><td>التسجيل</td><td>POST /api/v1/users/register</td><td>alias: /api/users/register؛ anonymous؛ نجاح 201</td></tr>
+<tr><td>الدخول</td><td>POST /api/v1/users/login</td><td>alias: /api/users/login؛ anonymous</td></tr>
+<tr><td>إنشاء منتج</td><td>POST /api/v1/products</td><td>alias: /api/v1/products/CreateProduct؛ Admin</td></tr>
+<tr><td>قائمة المنتجات</td><td>GET /api/v1/products</td><td>مستخدم مسجل؛ ETag محفوظ</td></tr>
+<tr><td>منتج واحد</td><td>GET /api/v1/products/{id}</td><td>مستخدم مسجل؛ ETag محفوظ</td></tr>
+<tr><td>تحديث منتج</td><td>PUT /api/v1/products/{id}</td><td>Admin</td></tr>
+<tr><td>البحث القديم</td><td>POST /api/v1/products/search</td><td>محفوظ كما هو</td></tr>
+<tr><td>إنشاء طلب</td><td>POST /api/v1/orders</td><td>Customer</td></tr>
+<tr><td>قائمة الطلبات</td><td>GET /api/v1/orders</td><td>القائمة مفلترة حسب الدور والمالك</td></tr>
+<tr><td>طلب واحد</td><td>GET /api/v1/orders/{id}</td><td>مالك أو Admin</td></tr>
+<tr><td>حالة الطلب</td><td>PATCH /api/v1/orders/{id}/status</td><td>Admin</td></tr>
+<tr><td>إرسال بريد</td><td>POST /api/v1/notifications/send</td><td>Admin وmultipart form</td></tr>
+</tbody></table></div>
+<p>أضيف ApiVersion(1.0) إلى Users ومرجع Asp.Versioning.Mvc 10.2.1 لمشروعه. AddMvc يفعّل دعم MVC للإصدار، وAddApiExplorer مع GroupNameFormat وSubstituteApiVersionInUrl يجعل Swagger يعرض v1 دون placeholder. مسارات الكنترولرات أصبحت lowercase صراحة، مع بقاء المطابقة السابقة غير حساسة لحالة الأحرف في التوجيه المعتاد.</p>
+<p>لم يتغير اسم حقول AuthResponse أو ProductResponse أو OrderResponse، ولم يضف Result غلافاً لشكل JSON. aliases تسمح للسكربتات الخارجية القديمة بالاستمرار، بينما نُقلت المستدعيّات المعروفة إلى canonical.</p>
+<h2 id="section-17">12. rate limiting والترويسات وترتيب pipeline</h2>
+<p>RedisAuthRateLimiterMiddleware يستعمل counter مشترَكاً بحسب client IP ونافذة 10 ثوان وحد 5 محاولات. Lua تجمع INCR وPEXPIRE وPTTL ذريّاً لتفادي سباق إنشاء العدّاد. هذه البنية كانت موجودة وأُبقيت؛ التعديل في التغطية والعقد والاستجابة.</p>
+<p>يفحص الكود الـControllerActionDescriptor للـendpoint المحلول، حتى لا تؤدي كتابة إصدار مكافئ إلى تجاوز حد Redis، مع fallback للمسارات المعروفة القديمة والجديدة وv1.0. <code dir="ltr">UseRouting</code> قبل المحدد يوفر metadata المطلوبة. Return 429 يتضمن Retry-After موجباً وProblemDetails. عند RedisException أو Timeout يبقى التحذير والرجوع للمحدد المحلي per-instance؛ هذا fallback لا يَعِد بحد عالمي صارم أثناء تعطل Redis.</p>
+<p>الترويسات الأربع تُكتب داخل Response.OnStarting: X-Content-Type-Options=nosniff، وX-Frame-Options=DENY، وReferrer-Policy=no-referrer، وPermissions-Policy تمنع camera/microphone/geolocation. أُزيل الاعتماد على X-XSS-Protection القديم ضمن هذه المجموعة. لا تُقدّم هذه الترويسات بديلاً عن التحقق أو سياسات المتصفح الأخرى.</p>
+<pre dir="ltr"><code>ForwardedHeaders → Correlation → instance/cache/read headers
+→ security OnStarting → status pages / exception handler
+→ Development Swagger → static files → routing
+→ Redis auth limit → local fallback limit → authentication → authorization
+→ controllers / hubs / internal metrics</code></pre>
+<p>أُبقي X-Cache وX-Db-Read وX-Instance-Id وX-Correlation-ID وETag، ومبادئ تمرير الـcorrelation إلى gRPC وHTTP والرسائل. لا ينسب التقرير بناء أنظمة الرصد والكاش والـreplica لهذا التعديل؛ جرى الحفاظ على نقاط ربطها.</p>
+<h2 id="section-18">13. React والسكربتات واختبارات الواجهة</h2>
+<p>ApiClient يقرأ أي content-type يحتوي json، فيشمل application/problem+json، ثم يبني ApiError من <code dir="ltr">detail ?? title ?? message</code> ويحتفظ بـerrors لعرض أخطاء الحقول. legacy message يبقى fallback. مفهوم unreachable لحالة 503 كان موجوداً وأُبقي، ويعمل الآن مع فشل المخزون typed.</p>
+<p>authService يستخدم Users v1، وproductService يستخدم POST للـcollection. body الخاص بتحميل الصور بقي FormData حتى يختار المتصفح boundary، وليس JSON. لم يتغير timeout إنشاء المنتج.</p>
+<p>services.test يضيف ثلاث حالات مقارنة مع HEAD: أولوية detail وحفظ أخطاء الحقول، وcanonical للمستدعيّات، وفحص parsing لجميع statuses المطلوبة. عدد اختبارات الواجهة ارتفع من 19 إلى 22؛ هذه زيادة في عدد الحالات وليست نسبة line coverage أو جودة شاملة.</p>
+<p>last-piece ينشئ الصورة والمنتج كما كان، لكن يقبل 409 الحديث أو 400 القديم لرفض نقص المخزون، ويطبع detail ثم title ثم message. وُحّدت رسائل فشل الإعداد بالأسلوب نفسه. سكربتات load وtest-5 وtest-6 انتقلت للمسار canonical، ومساعدا login/getJson أصبحا يخرجان سبب الفشل من ProblemDetails بدلاً من إرجاع body خطأ كأنه بيانات نجاح.</p>
+<h2 id="section-19">14. الكود النظيف والتحذيرات</h2>
+<p>حُذف Class1.cs لأنه template لا دور له. حُذفت CreatedAt المعرفة مرة أخرى داخل User حتى تُستخدم خاصية BaseEntity القائمة أصلاً. Email وPasswordHash وDepartmentName تستعمل null! لتوضيح أن EF سيملؤها عند materialization، بينما constructors العامة تضبطها عند الإنشاء. null! إخبار للمترجم وليس فحص runtime ولا استبدالاً لقواعد الدومين.</p>
+<p>أضيف مشروع فحوص Console ضمن solution بلا test framework خارجي. مرجع EF Relational في مشروع الفحص يطابق 10.0.14 المستعمل فعلياً في التطبيق، كي لا تتضارب assemblies الموروثة عبر Npgsql. لم يُجلب إصدار NuGet جديد من الشبكة؛ استُعمل cache المحلي الموجود.</p>
+<p>النسخة الأصلية بنت دون أخطاء مع ستة تحذيرات كود: CS0108 واحد، وثلاثة CS8618، وAV0013 وAV0021. البناء المعزول الحالي يثبت زوال هذه التحذيرات. أُوقف NuGet audit في استعادة المقارنة المعزولة لتجنب الشبكة؛ لذلك الصفر هنا يتعلق بتحذيرات compilation، وليس شهادة بخلو الاعتماديات من الثغرات.</p>
+<p>عند إعادة البناء على مسار الخرج الاعتيادي ظهر تعارض DLL مع API محلية مفتوحة عند المستخدم؛ أُعيد البناء في نسخة مصادر معزولة ونجح، دون إيقاف تلك الـAPI. التغييرات لم تعالج تنبيهات الاعتماديات الأمنية السابقة ومنها Microsoft.Bcl.Cryptography، ولا يصح إخفاؤها وراء نتيجة build ناجحة.</p>
+<h2 id="section-20">15. تطبيق Apache JMeter خطوة بخطوة</h2>
+<p>استُخدم Apache JMeter 5.6.3 المثبت محلياً وJava 21. الخطتان تستعملان HTTP Request وJSR223/Groovy المضمّن، دون plugins خارجية. ملفا JMX صالحان للفتح في GUI، لكن قياس الحمل أُجري بـnon-GUI وفق دليل Apache.</p>
+<h3 id="section-21">خطة الأمان requirement-1-security.jmx</h3>
+<p>تحتوي setup لتهيئة التوكنات في الذاكرة، Thread Group بحالات الأمان، ثم مجموعة تسلسلية تنتظر 11 ثانية وتنفذ سبع محاولات بين login/register والـaliases. تحتاج حالة BOLA إلى OrderId موجود لمستخدم آخر؛ إذا لم يُعطَ OrderId لا يجوز اعتبار حالتي المورد مفحوستين في تشغيل جديد.</p>
+<p>initialize.groovy يقرأ توكنات حقيقية من بيئة العملية، أو ينشئ توكنات تطوير فقط عند devTokens=1 الصريح. يضبط issuer/audience والتوقيع وsub، ويكوّن حالات expired/issuer/audience/sub الخاطئة. لا يتصل بخدمة دخول الإنتاج ولا يخزن credentials في ملف JMX.</p>
+<p>assert-contract.groovy يتحقق من كود HTTP، schema وcontent-type، instance، تطابق correlationId، والترويسات. حالات 401/403/429 المتوقعة تُعتبر نجاحاً للفحص؛ JMeter يعتبر 4xx فشلاً افتراضياً، لذلك يُعاد تعريف success فقط بعد اجتياز جميع الشروط. CSV يحفظ status_ok وschema_ok وheaders_ok منفصلة كي لا نخفي أن النسخة القديمة كانت تحقق بعض الشروط.</p>
+<p>prepare-upload.groovy يبني multipart فعلياً لملف PNG مزوّر وSVG وملف يتجاوز 5MiB، ويرسلها إلى PUT لمنتج GUID معروف أنه غير موجود؛ هذا يختبر validation قبل الوصول لمنطق الحفظ ويمنع إنشاء منتج أو كتابة صورة في النسخة الأصلية. لا تختبر هذه الخطة نجاح إنشاء منتج أو مضاد فيروسات.</p>
+<h3 id="section-22">خطة الأداء requirement-1-performance.jmx</h3>
+<p>الإحماء منفصل عن عينات PERF. assert-performance.groovy يطلب 200 وitems وhasNextPage بالشكل الأصلي، حتى لا نقارن رفضاً سريعاً بنجاح بطيء. summarize.py يستبعد INFO وWARMUP، يحسب percentiles وthroughput من زمن أول عينة مقاسة إلى نهاية آخر عينة، ثم يحسب وسيط الجولات لكل مقياس.</p>
+<h3 id="section-23">أوامر التشغيل من جذر المشروع</h3>
+<pre dir="ltr"><code>$env:JMETER_HOME = &#x27;C:/Users/techrepair/Downloads/apache-jmeter-5.6.3/apache-jmeter-5.6.3&#x27;
+
+# تطوير محلي: اختر اسماً جديداً كي لا تستبدل أدلة تشغيل سابق
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/jmeter/run.ps1 -Mode Security -Api http://localhost:5169 -Label manual-security -OrderId &#x27;&lt;other-customer-order-id&gt;&#x27; -DevTokens
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/jmeter/run.ps1 -Mode Performance -Api http://localhost:5169 -Label manual-performance -Threads 10 -Loops 50 -Warmup 30 -DevTokens</code></pre>
+<p>DevTokens مخصص لـlocalhost وDevelopment. لتشغيل ضد إعداد يعتمد توكنات حقيقية، اضبط JMETER_ADMIN_TOKEN وJMETER_CUSTOMER_TOKEN في بيئة العملية ثم احذف -DevTokens. إذا وُضع token حقيقي في بيئة العملية، يجب أن يملك Customer فعلاً هوية مختلفة عن صاحب OrderId المستخدم في اختبار BOLA.</p>
+<pre dir="ltr"><code># الصيغة الأصلية لـJMeter، دون wrapper
+&amp; &quot;$env:JMETER_HOME/bin/jmeter.bat&quot; -n -t tests/jmeter/requirement-1-security.jmx -JscriptDir=&quot;$((Resolve-Path tests/jmeter).Path)&quot; -Jhost=localhost -Jport=5169 -Jprotocol=http -JdevTokens=1 -JorderId=&#x27;&lt;other-customer-order-id&gt;&#x27; -Jjmeter.save.saveservice.url=false -Jjmeter.save.saveservice.response_data=false -Jjmeter.save.saveservice.requestHeaders=false -Jjmeter.save.saveservice.responseHeaders=false -l security.jtl -e -o security-dashboard
+
+# فتح الخطة في GUI: -n محذوف. اضبط properties نفسها قبل Start.
+&amp; &quot;$env:JMETER_HOME/bin/jmeter.bat&quot; -t tests/jmeter/requirement-1-security.jmx -JscriptDir=&quot;$((Resolve-Path tests/jmeter).Path)&quot; -Jhost=localhost -Jport=5169 -JdevTokens=1 -JorderId=&#x27;&lt;other-customer-order-id&gt;&#x27;</code></pre>
+<p>الأفضل استعمال run.ps1 لأنه يمنع استبدال الأدلة، ويتحقق من origin وعدد المستخدمين، ويمنع dev signing خارج localhost، ويعطّل حفظ URL/headers/body التي قد تحتوي توكنات. ExecutionPolicy Bypass يخص عملية PowerShell الفرعية لهذا الأمر، ولا يغيّر سياسة الجهاز. لا تمرر توكنات الإنتاج كـ-J على سطر الأوامر.</p>
+<p>في GUI افتح الخطة من File → Open، ثم راجع Thread Groups وHTTP samplers وJSR223 assertions. <code dir="ltr">scriptDir</code> يجب أن يشير إلى مجلد tests/jmeter الذي يحتوي ملفات Groovy. عند إضافة View Results Tree للتشخيص، استعمله لحمل صغير فقط؛ أثناء قياس الحمل استعمل CLI وملفات JTL ثم dashboard.</p>
+<h3 id="section-24">تفسير Result وDashboard بشكل صحيح</h3>
+<p>Summary JMeter يتضمن عينة INFO تهيئة إضافية؛ لذلك ظهور 33 total في خطة الأمان يعني 32 فحصاً + تهيئة، وليس 33 سياسة أمن. وفي الأداء 531 = 500 مقاسة + 30 إحماء + تهيئة. فشل النسخة القديمة في عقد جديد لا يعني أن 100% من طلبات التطبيق كانت تتعطل؛ عمود status_ok يبيّن ما كان يطابق من قبل.</p>
+<p>تقرير Dashboard يعرض statistics وpercentiles وthroughput؛ التحليل المقارن في JSON هو المرجع للأرقام المنشورة هنا، لأنه يستبعد الإحماء ويحدّد طريقة حساب percentiles. لا تُستنتج نسبة line coverage من Result samples.</p>
+<h2 id="section-25">16. التحقق من Nginx وعدم الخلط مع API محلية</h2>
+<p>أظهر الاختبار الإضافي على localhost:5169 ترويسة Server=Kestrel وX-Instance-Id=LISA؛ لذلك لا يُنسب ملف nginx-s1 وحده إلى Nginx رغم الاسم الأولي للملف. هذه حالة تعارض وجهة محلية يجب كشفها قبل ادعاء التحقق من load balancing.</p>
+<p>للوصول المؤكد إلى Docker Nginx أُنشئ proxy مؤقت على 127.0.0.1:5182 باستخدام صورة nginx:1.27-alpine الموجودة فعلاً، مع pull=never، يوجّه إلى خدمة nginx على شبكة Compose نفسها. هذا أتاح اختبار المسار الحقيقي دون تغيير منافذ أو إعدادات الحاويات القائمة، ثم أُزيل proxy بعد انتهاء الفحص. لم تُوقف خدمات المستخدم.</p>
+<p>النتيجة الفعلية عبر Nginx المؤكد: <strong>32/32</strong>؛ ظهرت النسخ <code dir="ltr">api-1</code>، <code dir="ltr">api-2</code>، <code dir="ltr">api-3</code>.</p>
+<div class="table-scroll"><table><thead><tr><th>ترتيب المحاولة في نافذة واحدة</th><th>كود HTTP</th><th>النسخة التي عالجتها</th></tr></thead><tbody>
+<tr><td>1</td><td>400</td><td>api-1</td></tr>
+<tr><td>2</td><td>400</td><td>api-2</td></tr>
+<tr><td>3</td><td>400</td><td>api-3</td></tr>
+<tr><td>4</td><td>400</td><td>api-1</td></tr>
+<tr><td>5</td><td>400</td><td>api-2</td></tr>
+<tr><td>6</td><td>429</td><td>api-3</td></tr>
+<tr><td>7</td><td>429</td><td>api-1</td></tr>
+</tbody></table></div>
+<p>رُفضت المحاولة السادسة بـ429 بعد خمس محاولات موزعة على ثلاث نسخ، ثم رُفضت السابعة على نسخة أخرى. هذا دليل على عدّاد مشترك في حالة Redis السليمة ضمن هذا السيناريو، وليس اختباراً شاملاً لكل حالات تعطل الشبكة.</p>
+<p>هذا التحقق لا يستبدل اختبار end-to-end كاملاً للـEmailWorker وDLQ وLoki/Grafana. وجود ثلاث حاويات وحده لا يثبت أن الطلبات مرّت عليها؛ الدليل هو instance IDs في النتائج وسلسلة الحد المشترك أدناه.</p>
+<h2 id="section-26">17. صيغ نسب التحسين وحدود استخدامها</h2>
+<p>للزمن الذي نريد خفضه: <code dir="ltr">((قبل - بعد) / قبل) * 100</code>. النتيجة السالبة تعني تراجعاً. لمعدل الطلبات الذي نريد رفعه: <code dir="ltr">((بعد - قبل) / قبل) * 100</code>. عندما تكون قيمة الأساس صفراً لا نحسب تحسناً نسبياً بقسمة على صفر؛ نستعمل الفرق بالنقاط المئوية.</p>
+<p>مثال المطابقة: 17/32 = 53.125% كانت تعيد الكود المتوقع قبل التعديل، وأصبحت 32/32 = 100%؛ التحسن +46.875 نقطة مئوية، وليس عبارة عامة بأن «الأمان تحسن 46.875%». المطابقة المركبة لكل الشروط كانت 0/32 وأصبحت 32/32، أي +100 نقطة مئوية ضمن هذه الحالات المختارة؛ بعض شروطها جديدة كـPermissions-Policy، لذلك هذا ليس تقييماً محايداً لجميع أمن المشروع السابق.</p>
+<p>تحذيرات الكود الستة أصبحت صفراً، أي انخفاض 100% في هذه التحذيرات المحددة مع استبعاد audit. اختبارات frontend ارتفعت من 19 إلى 22، أي +15.79% في عدد الاختبارات، مع نجاح المجموعتين. لا يعني ذلك أن line coverage صار أعلى بـ15.79%؛ لم يُقَس line coverage.</p>
+<p>نتيجة الأداء الأقرب للقراءة: لا يوجد إثبات تسريع عام من هذا التعديل. كانت أولوية العمل صحة العقد والأمان وقابلية الصيانة؛ الأداء المقاس بقي قريباً، مع p95 ثابت وفروق منشورة كاملة.</p>
+<h2 id="section-27">18. التوافق مع المتطلبات 2 إلى 6</h2>
+<div class="table-scroll"><table><thead><tr><th>التكامل</th><th>ما بقي محفوظاً</th><th>ما تحقق وما لم يتحقق</th></tr></thead><tbody>
+<tr><td>gRPC والمخزون</td><td>العقود وbatch calls والحجز والتحرير وdeadlines</td><td>فُحص بقاء الاستدعاءات في الكود؛ لم يُعَد تشغيل سيناريو بيع آخر قطعة كاملاً في قياس JMeter</td></tr>
+<tr><td>Redis وETag</td><td>repository cache وTTLs والإبطال وETag filter</td><td>لم يُعد تصميم الكاش؛ اختبار الأداء استعمل orders وليس قياساً لفائدة cache المنتجات</td></tr>
+<tr><td>Read replica</td><td>ReadRouter وwrite positions وprimary fallback</td><td>استُخدمت قراءة الطلبات القائمة نفسها في المقارنة</td></tr>
+<tr><td>RabbitMQ/Outbox</td><td>حفظ الرسالة مع الطلب وإيقاظ الناشر</td><td>أُبقيت البنية؛ عطّل الاتصال في عمليتي القياس المعزولتين فقط لمنع آثار جانبية</td></tr>
+<tr><td>EmailWorker</td><td>العقود والبنية وقسم Email الخاص به</td><td>لا إرسال بريد ولا إعادة فحص retries/DLQ ضمن هذه الخطة</td></tr>
+<tr><td>SignalR</td><td>query-token محصور بـ/hubs وأدوار hubs وإغلاق الانتهاء</td><td>شملت JMeter negotiate للزبون ورفض Admin على hub الزبائن؛ ليست رحلة أحداث كاملة</td></tr>
+<tr><td>Nginx وثلاث نسخ</td><td>قواعد التوجيه والـupstream وforwarded headers</td><td>الدليل الفعلي للمسار المؤكد يرد في القسم السابق</td></tr>
+<tr><td>Observability</td><td>correlation وinstance وcache/read headers وmetrics mapping</td><td>فُحصت الترويسات في HTTP؛ لا ادعاء بإعادة اختبار كل dashboards والتنبيهات</td></tr>
+</tbody></table></div>
+<h2 id="section-28">19. قائمة كل الملفات المعدّلة وشرح دورها</h2>
+<p>القائمة أدناه مقارنة مع HEAD، وتشمل الملفات المنشأة والمحذوفة أيضاً. بعض الملفات كانت معدّلة محلياً من مرحلة الإصلاح الأولى قبل طلب إعادة الهيكلة؛ التقرير يجمع المرحلتين. JwtConfiguration.cs كان helper محلياً مؤقتاً في المرحلة الأولى ثم استُبدل بـJwtOptions وحُذف، لذلك لا يظهر كحذف من HEAD الذي لم يكن يحتويه.</p>
+<h3 id="section-29">Shared</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../src/Shared/Controller/BaseController.cs">src/Shared/Controller/BaseController.cs</a></td><td>معدّل</td><td>ToActionResult وحيد لنجاح غير مغلّف وProblemResponse موحّد للفشل.</td></tr>
+<tr><td><a href="../src/Shared/GlobalExceptionHandler.cs">src/Shared/GlobalExceptionHandler.cs</a></td><td>معدّل</td><td>تسجيل exception داخلياً وإرسال 500 عاماً موحّداً دون تفاصيل حساسة.</td></tr>
+<tr><td><a href="../src/Shared/Http/ApiProblem.cs">src/Shared/Http/ApiProblem.cs</a></td><td>جديد</td><td>ترجمة ErrorType وإنشاء/كتابة schema موحّد مع instance وcorrelationId.</td></tr>
+<tr><td><a href="../src/Shared/Http/RedisAuthRateLimiterMiddleware.cs">src/Shared/Http/RedisAuthRateLimiterMiddleware.cs</a></td><td>معدّل</td><td>تحديد auth actions من metadata وaliases؛ 429 ProblemDetails وRetry-After؛ الحفاظ على Lua وfallback.</td></tr>
+<tr><td><a href="../src/Shared/JwtOptions.cs">src/Shared/JwtOptions.cs</a></td><td>جديد</td><td>خيارات Key وIssuer وAudience وExpirationMinutes مشتركة بين إصدار JWT والتحقق منه.</td></tr>
+<tr><td><a href="../src/Shared/Results/Error.cs">src/Shared/Results/Error.cs</a></td><td>جديد</td><td>immutable record ووحدات إنشاء لكل نوع خطأ متوقع.</td></tr>
+<tr><td><a href="../src/Shared/Results/ErrorType.cs">src/Shared/Results/ErrorType.cs</a></td><td>جديد</td><td>الفئات الست المتوقعة لأخطاء المجال والتبعيات.</td></tr>
+<tr><td><a href="../src/Shared/Results/Result.cs">src/Shared/Results/Result.cs</a></td><td>جديد</td><td>نجاح/فشل بإنشاء مضبوط وحقول readonly وحراس استعمال Value/Error.</td></tr>
+</tbody></table></div>
+<h3 id="section-30">Host</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../src/Host/Program.cs">src/Host/Program.cs</a></td><td>معدّل</td><td>ModelState موحّد؛ JWT options وأحداث 401/403؛ fallback authorization؛ ApiExplorer؛ Retry-After؛ OnStarting؛ routing وmetrics.</td></tr>
+<tr><td><a href="../src/Host/appsettings.json">src/Host/appsettings.json</a></td><td>معدّل</td><td>إعداد SMTP المحلي على Mailpit دون كلمة مرور مضمّنة.</td></tr>
+</tbody></table></div>
+<h3 id="section-31">Users</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><code dir="ltr">src/Modules/Users/Class1.cs</code></td><td>محذوف</td><td>حذف ملف template غير المستعمل.</td></tr>
+<tr><td><a href="../src/Modules/Users/Controllers/UsersController.cs">src/Modules/Users/Controllers/UsersController.cs</a></td><td>معدّل</td><td>ApiVersion وcanonical/alias وAllowAnonymous؛ Result mapping و201 تسجيل دون Location دخول مضلّل.</td></tr>
+<tr><td><a href="../src/Modules/Users/Decorators/LoggingAuthServiceDecorator.cs">src/Modules/Users/Decorators/LoggingAuthServiceDecorator.cs</a></td><td>معدّل</td><td>تواقيع typed وIsSuccess وError.Detail؛ الإبقاء على رسائل التدقيق دون كلمات مرور.</td></tr>
+<tr><td><a href="../src/Modules/Users/Entities/AdminProfile.cs">src/Modules/Users/Entities/AdminProfile.cs</a></td><td>معدّل</td><td>تهيئة nullable الخاصة بـDepartmentName المتطلبة لـEF.</td></tr>
+<tr><td><a href="../src/Modules/Users/Entities/User.cs">src/Modules/Users/Entities/User.cs</a></td><td>معدّل</td><td>إزالة حجب CreatedAt وتهيئة حقول Email وPasswordHash لـEF.</td></tr>
+<tr><td><a href="../src/Modules/Users/Interfaces/IAuthService.cs">src/Modules/Users/Interfaces/IAuthService.cs</a></td><td>معدّل</td><td>Result&lt;AuthResponse&gt; بدلاً من tuple.</td></tr>
+<tr><td><a href="../src/Modules/Users/Modules.Users.csproj">src/Modules/Users/Modules.Users.csproj</a></td><td>معدّل</td><td>مرجع Asp.Versioning.Mvc 10.2.1 المتوافق مع بقية الحل.</td></tr>
+<tr><td><a href="../src/Modules/Users/Services/AuthService.cs">src/Modules/Users/Services/AuthService.cs</a></td><td>معدّل</td><td>أخطاء typed وIOptions&lt;JwtOptions&gt; وتوقيع بمفتاح/issuer/audience/expiry مشتركة.</td></tr>
+</tbody></table></div>
+<h3 id="section-32">Products</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../src/Modules/Products/Controllers/ProductsController.cs">src/Modules/Products/Controllers/ProductsController.cs</a></td><td>معدّل</td><td>canonical POST وalias؛ lowercase؛ تمرير نتائج الخدمات للمحوّل دون تغيير نجاح القراءة.</td></tr>
+<tr><td><a href="../src/Modules/Products/Decorators/LoggingProductServiceDecorator.cs">src/Modules/Products/Decorators/LoggingProductServiceDecorator.cs</a></td><td>معدّل</td><td>تواقيع Result؛ عدم قراءة Id أو تسجيل نجاح عند فشل النتيجة.</td></tr>
+<tr><td><a href="../src/Modules/Products/Interfaces/IProductService.cs">src/Modules/Products/Interfaces/IProductService.cs</a></td><td>معدّل</td><td>عقود Result للمنتج والقائمة بدلاً من null أو استثناء مجال.</td></tr>
+<tr><td><a href="../src/Modules/Products/Services/ProductService.cs">src/Modules/Products/Services/ProductService.cs</a></td><td>معدّل</td><td>فشل مخزون typed و503؛ حفظ صور GUID مضبوط الحجم؛ تنظيف الصورة الجديدة؛ بقاء repository وbatch gRPC.</td></tr>
+<tr><td><a href="../src/Modules/Products/Validation/ProductImage.cs">src/Modules/Products/Validation/ProductImage.cs</a></td><td>جديد</td><td>قاعدة مشتركة للحجم والامتداد وتوقيع JPEG/PNG/WebP.</td></tr>
+<tr><td><a href="../src/Modules/Products/Validators/CreateProductRequestValidator.cs">src/Modules/Products/Validators/CreateProductRequestValidator.cs</a></td><td>معدّل</td><td>إلزام الصورة وفحصها مع وقف السلسلة عند null.</td></tr>
+<tr><td><a href="../src/Modules/Products/Validators/UpdateProductRequestValidator.cs">src/Modules/Products/Validators/UpdateProductRequestValidator.cs</a></td><td>معدّل</td><td>فحص الصورة الاختيارية عند تقديمها.</td></tr>
+</tbody></table></div>
+<h3 id="section-33">Orders</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../src/Modules/Orders/Authorization/OrderOwnerOrAdminHandler.cs">src/Modules/Orders/Authorization/OrderOwnerOrAdminHandler.cs</a></td><td>جديد</td><td>يفحص مصادقة المستخدم ودور Admin أو تطابق Guid مع مالك OrderResponse.</td></tr>
+<tr><td><a href="../src/Modules/Orders/Authorization/OrderOwnerOrAdminRequirement.cs">src/Modules/Orders/Authorization/OrderOwnerOrAdminRequirement.cs</a></td><td>جديد</td><td>كائن شرط IAuthorizationRequirement يصف قاعدة المالك أو المسؤول.</td></tr>
+<tr><td><a href="../src/Modules/Orders/Controllers/OrdersController.cs">src/Modules/Orders/Controllers/OrdersController.cs</a></td><td>معدّل</td><td>Result mapping و201 للإنشاء واستدعاء authorization على المورد؛ بقاء فلتر القائمة والأدوار.</td></tr>
+<tr><td><a href="../src/Modules/Orders/Decorators/LoggingOrderServiceDecorator.cs">src/Modules/Orders/Decorators/LoggingOrderServiceDecorator.cs</a></td><td>معدّل</td><td>تواقيع typed وقراءة Value عند النجاح وError.Detail عند الفشل.</td></tr>
+<tr><td><a href="../src/Modules/Orders/Interfaces/IOrderService.cs">src/Modules/Orders/Interfaces/IOrderService.cs</a></td><td>معدّل</td><td>عقد Result لجميع عمليات الطلبات والقائمة.</td></tr>
+<tr><td><a href="../src/Modules/Orders/OrdersModuleExtensions.cs">src/Modules/Orders/OrdersModuleExtensions.cs</a></td><td>معدّل</td><td>تسجيل authorization handler مع الحفاظ على قواعد البيانات وgRPC والـoutbox.</td></tr>
+<tr><td><a href="../src/Modules/Orders/Services/OrderService.cs">src/Modules/Orders/Services/OrderService.cs</a></td><td>معدّل</td><td>NotFound/Conflict/Unavailable وvalidation typed؛ بقاء الحجز والتعويض والـoutbox؛ فشل التخزين غير المتوقع 500.</td></tr>
+</tbody></table></div>
+<h3 id="section-34">Notifications</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../src/Modules/Notifications/Contracts/NotificationContracts.cs">src/Modules/Notifications/Contracts/NotificationContracts.cs</a></td><td>معدّل</td><td>ToEmail مطلوب وصحيح عبر DataAnnotations.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/Controllers/NotificationsController.cs">src/Modules/Notifications/Controllers/NotificationsController.cs</a></td><td>معدّل</td><td>Admin فقط؛ إزالة الوجهة الشخصية؛ قراءة المرسل من options؛ مسار lowercase.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/Decorators/LoggingNotificationServiceDecorator.cs">src/Modules/Notifications/Decorators/LoggingNotificationServiceDecorator.cs</a></td><td>معدّل</td><td>تصحيح رسالة نجاح الإرسال لتسجّل بعد اكتمال الاستدعاء.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/NotificationsModuleExtensions.cs">src/Modules/Notifications/NotificationsModuleExtensions.cs</a></td><td>معدّل</td><td>ربط SMTP بالأولوية الموثقة والتحقق عند البدء مع إبقاء SignalR وconsumer.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/ProductCreatedEventHandler.cs">src/Modules/Notifications/ProductCreatedEventHandler.cs</a></td><td>معدّل</td><td>وجهة إعلان اختيارية من options؛ لا بريد شخصي افتراضي.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/Services/NotificationService.cs">src/Modules/Notifications/Services/NotificationService.cs</a></td><td>معدّل</td><td>SMTP عبر IOptions؛ حذف الاعتماد المضمّن؛ credentials اختيارية؛ إغلاق موارد الرسالة.</td></tr>
+<tr><td><a href="../src/Modules/Notifications/SmtpOptions.cs">src/Modules/Notifications/SmtpOptions.cs</a></td><td>جديد</td><td>كلاس إعدادات المرسل والمضيف والمنفذ وTLS والاعتماد ووجهة الإعلان والتحقق منها.</td></tr>
+</tbody></table></div>
+<h3 id="section-35">React</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../frontend/ecommerce-store/scripts/last-piece.mjs">frontend/ecommerce-store/scripts/last-piece.mjs</a></td><td>معدّل</td><td>مسارات canonical، قراءة ProblemDetails، وقبول 409 الحديث و400 القديم لنقص المخزون.</td></tr>
+<tr><td><a href="../frontend/ecommerce-store/src/services/apiClient.js">frontend/ecommerce-store/src/services/apiClient.js</a></td><td>معدّل</td><td>استخراج detail ثم title ثم message والحفاظ على خريطة errors.</td></tr>
+<tr><td><a href="../frontend/ecommerce-store/src/services/authService.js">frontend/ecommerce-store/src/services/authService.js</a></td><td>معدّل</td><td>استدعاء /api/v1/users/login وregister.</td></tr>
+<tr><td><a href="../frontend/ecommerce-store/src/services/productService.js">frontend/ecommerce-store/src/services/productService.js</a></td><td>معدّل</td><td>إنشاء المنتج عبر POST للـcollection مع بقاء FormData.</td></tr>
+<tr><td><a href="../frontend/ecommerce-store/tests/services.test.mjs">frontend/ecommerce-store/tests/services.test.mjs</a></td><td>معدّل</td><td>ثلاث حالات إضافية لعقد الأخطاء والمسارات والتوافق؛ 22 اختباراً بدلاً من 19.</td></tr>
+</tbody></table></div>
+<h3 id="section-36">الفحوص السابقة</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../tests/load/load.js">tests/load/load.js</a></td><td>معدّل</td><td>مسار تسجيل دخول canonical دون تغيير مزيج حمل الطلبات/المنتجات.</td></tr>
+<tr><td><a href="../tests/requirement-1/Program.cs">tests/requirement-1/Program.cs</a></td><td>جديد</td><td>31 فحصاً للترجمة والـschema والاستثناءات والصور وowner/admin.</td></tr>
+<tr><td><a href="../tests/requirement-1/Requirement1.Checks.csproj">tests/requirement-1/Requirement1.Checks.csproj</a></td><td>جديد</td><td>مشروع فحص Console مع مراجع التطبيق ونسخة EF الموجودة، دون framework اختبار إضافي.</td></tr>
+<tr><td><a href="../tests/requirement-1/http-check.mjs">tests/requirement-1/http-check.mjs</a></td><td>جديد</td><td>32 فحص HTTP مع BOLA fixture وتوكنات dev الاختيارية؛ فحص headers وSwagger وSignalR وrate limit.</td></tr>
+<tr><td><a href="../tests/test-5/lib.mjs">tests/test-5/lib.mjs</a></td><td>معدّل</td><td>auth canonical وproblemMessage؛ عدم تمرير body خطأ كأنه نجاح تسجيل دخول.</td></tr>
+<tr><td><a href="../tests/test-5/load.js">tests/test-5/load.js</a></td><td>معدّل</td><td>تسجيل دخول canonical.</td></tr>
+<tr><td><a href="../tests/test-5/ratelimit.mjs">tests/test-5/ratelimit.mjs</a></td><td>معدّل</td><td>اختبار المعدل على تسجيل الدخول canonical.</td></tr>
+<tr><td><a href="../tests/test-6/lib.mjs">tests/test-6/lib.mjs</a></td><td>معدّل</td><td>إظهار detail/title/message في getJson عند فشل HTTP.</td></tr>
+<tr><td><a href="../tests/test-6/load.js">tests/test-6/load.js</a></td><td>معدّل</td><td>تسجيل دخول canonical مع بقاء حمل observability.</td></tr>
+<tr><td><a href="../tests/test-6/secrets-check.mjs">tests/test-6/secrets-check.mjs</a></td><td>معدّل</td><td>المسار canonical وتحديث مطابقة رسائل السجلات دون كشف السر.</td></tr>
+</tbody></table></div>
+<h3 id="section-37">الحل والتوثيق والنشر</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>الحالة</th><th>شرح التعديل</th></tr></thead><tbody>
+<tr><td><a href="../.gitignore">.gitignore</a></td><td>معدّل</td><td>تجاهل نسخ المقارنة المؤقتة وسجلاتها وdashboards الكبيرة؛ لا إخفاء ملفات المصدر أو JTL.</td></tr>
+<tr><td><a href="../ECommercePlatform.slnx">ECommercePlatform.slnx</a></td><td>معدّل</td><td>إدراج مشروع Requirement1.Checks في بناء الحل.</td></tr>
+<tr><td><a href="../README.md">README.md</a></td><td>معدّل</td><td>المسارات الجديدة والـaliases والإعدادات وعقد الأخطاء وأوامر الفحص وسجل الملفات.</td></tr>
+<tr><td><a href="../docker-compose.yml">docker-compose.yml</a></td><td>معدّل</td><td>تمرير إعدادات Mailpit إلى نسخ API للإشعارات؛ دون تغيير إعدادات عمال البريد.</td></tr>
+</tbody></table></div>
+<h3 id="section-38">الملفات المضافة للتقرير وتطبيق JMeter</h3>
+<div class="table-scroll"><table><thead><tr><th>الملف</th><th>وظيفته</th></tr></thead><tbody>
+<tr><td><a href="../tests/jmeter/build_plans.py">tests/jmeter/build_plans.py</a></td><td>مولّد JMX من XML قياسي دون مكتبات خارجية.</td></tr>
+<tr><td><a href="../tests/jmeter/requirement-1-security.jmx">tests/jmeter/requirement-1-security.jmx</a></td><td>خطة الأمان والـaliases والملكية والصور وrate limiting.</td></tr>
+<tr><td><a href="../tests/jmeter/requirement-1-performance.jmx">tests/jmeter/requirement-1-performance.jmx</a></td><td>خطة إحماء وقراءات طلبات ناجحة قابلة للمقارنة.</td></tr>
+<tr><td><a href="../tests/jmeter/initialize.groovy">tests/jmeter/initialize.groovy</a></td><td>تجهيز التوكنات في الذاكرة وحالات التوكن غير الصحيح.</td></tr>
+<tr><td><a href="../tests/jmeter/assert-contract.groovy">tests/jmeter/assert-contract.groovy</a></td><td>assertions للعقد والترويسات مع فصل شروط القياس وتسجيل instance ID.</td></tr>
+<tr><td><a href="../tests/jmeter/assert-performance.groovy">tests/jmeter/assert-performance.groovy</a></td><td>التحقق أن عينة الأداء نجحت وبقي شكل payload نفسه.</td></tr>
+<tr><td><a href="../tests/jmeter/prepare-upload.groovy">tests/jmeter/prepare-upload.groovy</a></td><td>تجهيز multipart لصور مرفوضة دون حفظ بيانات عمل.</td></tr>
+<tr><td><a href="../tests/jmeter/prepare-rate.groovy">tests/jmeter/prepare-rate.groovy</a></td><td>تبديل المسارات وتحديد أول خمس محاولات ثم الرفض.</td></tr>
+<tr><td><a href="../tests/jmeter/run.ps1">tests/jmeter/run.ps1</a></td><td>تشغيل CLI وتوليد JTL وDashboard مع منع حفظ التوكنات أو استبدال أدلة قديمة.</td></tr>
+<tr><td><a href="../tests/jmeter/summarize.py">tests/jmeter/summarize.py</a></td><td>حساب إحصاءات JTL والفرق بين قبل وبعد وتوثيق المسار المؤكد لـNginx.</td></tr>
+<tr><td><a href="../tests/jmeter/build_report.py">tests/jmeter/build_report.py</a></td><td>ربط الشرح بالأدلة وتوليد هذا التقرير ونسخته HTML دون حزم إضافية.</td></tr>
+<tr><td><a href="requirement-1-report.ar.md">نسخة التقرير Markdown</a></td><td>تقرير داخل المستودع قابل للمراجعة والتحديث.</td></tr>
+<tr><td><a href="requirement-1-report.ar.html">نسخة التقرير HTML</a></td><td>نسخة مستقلة باتجاه RTL، فهرس وطباعة من المتصفح إلى PDF.</td></tr>
+<tr><td><a href="../artifacts/requirement-1/audit-manifest.json">audit-manifest.json</a></td><td>سجل الملفات وحدود المقارنة وhashes المصدر.</td></tr>
+<tr><td><a href="../artifacts/requirement-1/results/comparison-summary.json">comparison-summary.json</a></td><td>جميع الأرقام والحالات والجولات والـinstance IDs القابلة للتدقيق.</td></tr>
+</tbody></table></div>
+<h2 id="section-39">20. أدلة الفحص وإعادة التوليد</h2>
+<div class="table-scroll"><table><thead><tr><th>دليل</th><th>مكانه</th></tr></thead><tbody>
+<tr><td>خطة الأمن الجاهزة للفتح</td><td><a href="../tests/jmeter/requirement-1-security.jmx">requirement-1-security.jmx</a></td></tr>
+<tr><td>خطة الأداء</td><td><a href="../tests/jmeter/requirement-1-performance.jmx">requirement-1-performance.jmx</a></td></tr>
+<tr><td>ملخص JSON</td><td><a href="../artifacts/requirement-1/results/comparison-summary.json">comparison-summary.json</a></td></tr>
+<tr><td>تطابق bodies قبل وبعد</td><td><a href="../artifacts/requirement-1/results/targets.json">targets.json</a></td></tr>
+<tr><td>ملخص البناء والفحوص وhash النسخة المبنية</td><td><a href="../artifacts/requirement-1/results/verification-summary.json">verification-summary.json</a></td></tr>
+<tr><td>بناء C# المعزول</td><td><a href="../artifacts/requirement-1/results/csharp-build.txt">csharp-build.txt</a></td></tr>
+<tr><td>فحوص C#</td><td><a href="../artifacts/requirement-1/results/csharp-checks.txt">csharp-checks.txt</a></td></tr>
+<tr><td>اختبارات الواجهة</td><td><a href="../artifacts/requirement-1/results/frontend-tests.txt">frontend-tests.txt</a></td></tr>
+<tr><td>بناء الواجهة</td><td><a href="../artifacts/requirement-1/results/frontend-build.txt">frontend-build.txt</a></td></tr>
+<tr><td>JTL before-s1-security</td><td><a href="../artifacts/requirement-1/results/before-s1-security.jtl">before-s1-security.jtl</a></td></tr>
+<tr><td>Dashboard before-s1-security</td><td><a href="../artifacts/requirement-1/results/before-s1-security-dashboard/index.html">فتح Dashboard</a></td></tr>
+<tr><td>JTL after-s1-security</td><td><a href="../artifacts/requirement-1/results/after-s1-security.jtl">after-s1-security.jtl</a></td></tr>
+<tr><td>Dashboard after-s1-security</td><td><a href="../artifacts/requirement-1/results/after-s1-security-dashboard/index.html">فتح Dashboard</a></td></tr>
+<tr><td>JTL proxy-s1-security</td><td><a href="../artifacts/requirement-1/results/proxy-s1-security.jtl">proxy-s1-security.jtl</a></td></tr>
+<tr><td>Dashboard proxy-s1-security</td><td><a href="../artifacts/requirement-1/results/proxy-s1-security-dashboard/index.html">فتح Dashboard</a></td></tr>
+<tr><td>أداء before 1</td><td><a href="../artifacts/requirement-1/results/before-p1-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/before-p1-performance-dashboard/index.html">Dashboard</a></td></tr>
+<tr><td>أداء before 2</td><td><a href="../artifacts/requirement-1/results/before-p2-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/before-p2-performance-dashboard/index.html">Dashboard</a></td></tr>
+<tr><td>أداء before 3</td><td><a href="../artifacts/requirement-1/results/before-p3-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/before-p3-performance-dashboard/index.html">Dashboard</a></td></tr>
+<tr><td>أداء after 1</td><td><a href="../artifacts/requirement-1/results/after-p1-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/after-p1-performance-dashboard/index.html">Dashboard</a></td></tr>
+<tr><td>أداء after 2</td><td><a href="../artifacts/requirement-1/results/after-p2-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/after-p2-performance-dashboard/index.html">Dashboard</a></td></tr>
+<tr><td>أداء after 3</td><td><a href="../artifacts/requirement-1/results/after-p3-performance.jtl">JTL</a> و<a href="../artifacts/requirement-1/results/after-p3-performance-dashboard/index.html">Dashboard</a></td></tr>
+</tbody></table></div>
+<h3 id="section-40">حالات الأمان واحدة بواحدة</h3>
+<div class="table-scroll"><table><thead><tr><th>الحالة</th><th>الكود قبل</th><th>الكود المتوقع/بعد</th><th>مطابقة الكود قبل</th><th>مطابقة العقد الكامل بعد</th></tr></thead><tbody>
+<tr><td>SEC 01 Anonymous notifications</td><td>400</td><td>401</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC 02 Customer notifications BFLA</td><td>400</td><td>403</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC 03 Anonymous catalog</td><td>401</td><td>401</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 04 Customer product creation BFLA</td><td>405</td><td>403</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC 05 Admin order creation BFLA</td><td>403</td><td>403</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 06 Customer status change BFLA</td><td>403</td><td>403</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 07 Order pagination validation</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 08 Product pagination validation</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 09 Missing product</td><td>404</td><td>404</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 10 Missing order</td><td>404</td><td>404</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 11 Admin notification validation</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 12 Missing route</td><td>404</td><td>404</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 13 Canonical anonymous login validation</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC 14 Legacy anonymous register validation</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 15 Admin forbidden from customer hub</td><td>403</td><td>403</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC 16 Customer hub query token</td><td>200</td><td>200</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC Image spoof rejected</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Image svg rejected</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Image oversize rejected</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Other customer order BOLA</td><td>403</td><td>403</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC Admin can read other customer order</td><td>200</td><td>200</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC JWT expiredToken</td><td>401</td><td>401</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC JWT wrongIssuerToken</td><td>400</td><td>401</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC JWT wrongAudienceToken</td><td>400</td><td>401</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC JWT badSubjectToken</td><td>400</td><td>401</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>400</td><td>400</td><td>نعم</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>404</td><td>400</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>400</td><td>429</td><td>لا</td><td>ناجح</td></tr>
+<tr><td>SEC Shared auth rate limit</td><td>404</td><td>429</td><td>لا</td><td>ناجح</td></tr>
+</tbody></table></div>
+<pre dir="ltr"><code>python tests/jmeter/build_plans.py
+python tests/jmeter/summarize.py
+python tests/jmeter/build_report.py</code></pre>
+<p>هذه الأوامر تبني ملفات الخطط وتحسب الملخص من JTL الموجودة ثم تجدّد التقرير؛ لا تعيد اختبارات الشبكة تلقائياً. يجب إعطاء Label جديد لأي تشغيل جديد لأن run.ps1 يرفض استبدال بيانات قديمة. الملخص المنشور يختار ملفات before-p* وafter-p*؛ لا تخلط جولات بتكوين مختلف في المجموعة نفسها.</p>
+<p>النسخ المعزولة والأسرار المؤقتة وسجلات التشغيل في runtime متجاهلة من Git. Dashboards المولّدة متجاهلة أيضاً لأنها كبيرة ويمكن توليدها ثانية، لكن ملفات JTL الصغيرة وJSON والأكواد والخطط والتقرير تحتفظ بأدلة قابلة للمراجعة. ملفات النتائج لا تحفظ response bodies أو authorization headers أو URL يحمل access_token.</p>
+<h2 id="section-41">21. مراجع Apache JMeter</h2>
+<ul>
+<li><a href="https://jmeter.apache.org/usermanual/get-started.html">دليل بدء JMeter وتشغيل CLI</a>: يشرح خيارات -n و-t و-l وتشغيل اختبارات الحمل دون GUI.</li>
+<li><a href="https://jmeter.apache.org/usermanual/generating-dashboard.html">دليل إنشاء Dashboard</a>: يشرح إنشاء التقرير بـ-e و-o وقراءة البيانات من CSV.</li>
+<li><a href="https://jmeter.apache.org/usermanual/component_reference.html">مرجع المكونات</a>: HTTP Request وJSR223 assertions وThread Groups.</li>
+<li><a href="https://jmeter.apache.org/download_jmeter.cgi">التنزيل الرسمي والتحقق من الإصدار</a>: الإصدار المثبت المستعمل هنا 5.6.3؛ لم نحتج تنزيل JMeter أو plugins.</li>
+</ul><footer>أُعد التقرير من الكود المحلي وأدلة JMeter المحفوظة. النسب خاصة بالمقاييس المحددة ولا تمثل ضماناً عاماً للأمان أو الأداء.</footer></main></body></html>

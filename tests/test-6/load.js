@@ -15,7 +15,7 @@ export const options = {
 }
 
 export function setup() {
-  const login = http.post(`${BASE}/api/users/login`, JSON.stringify({ email: 'rt.customer@test.local', password: 'RtTest123' }),
+  const login = http.post(`${BASE}/api/v1/users/login`, JSON.stringify({ email: 'rt.customer@test.local', password: 'RtTest123' }),
     { headers: { 'Content-Type': 'application/json' } })
   const token = login.json('token')
   const products = http.get(`${BASE}/api/v1/products?page=1&pageSize=50`, { headers: { Authorization: `Bearer ${token}` } })

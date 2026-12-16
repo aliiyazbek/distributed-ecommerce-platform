@@ -8,7 +8,7 @@ const typedSecret = `Hunter2-${randomBytes(4).toString('hex')}`
 
 const registered = await register(email)
 const { token } = await login(email)
-const failed = await fetch(`${API}/api/users/login`, {
+const failed = await fetch(`${API}/api/v1/users/login`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: wrongPassword }),
 })
 const orders = await fetch(`${API}/api/v1/orders?page=1&pageSize=5`, { headers: { Authorization: `Bearer ${token}` } })
@@ -43,7 +43,7 @@ const entries = lines.map(l => ({ ...parseJson(l.line), container: l.service }))
 const find = (name, text) => entries.find(e => e.container.startsWith(name) && e.message?.includes(text))
 const masked = find('api-', 'Fetching products (Category: password=***')
 report('the typed secret was masked, not dropped', Boolean(masked), masked?.message ?? '')
-report('the login with the right password is logged without it', Boolean(find('api-', 'HTTP POST /api/users/login responded 200')))
-report('the wrong-password login is logged without it', Boolean(find('api-', 'HTTP POST /api/users/login responded 401')))
+report('the login with the right password is logged without it', Boolean(find('api-', 'HTTP POST /api/v1/users/login responded 200')))
+report('the wrong-password login is logged without it', Boolean(find('api-', 'HTTP POST /api/v1/users/login responded 401')))
 const hubLine = find('nginx', '/hubs/orders')
 report('nginx logs the hub path without ?access_token=', Boolean(hubLine) && !hubLine.path.includes('?'), hubLine ? `path: ${hubLine.path}` : '')
