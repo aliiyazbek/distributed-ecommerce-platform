@@ -1,26 +1,28 @@
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Mail;
 using Modules.Notifications.Interfaces;
 
 namespace Modules.Notifications.Services;
 
-public class NotificationService : INotificationService
+public class NotificationService(IOptions<SmtpOptions> options) : INotificationService
 {
     public async Task SendEmailAsync(string to, string subject, string body)
     {
-        var senderEmail = "nannrash81@gmail.com";
-        // Paste your 16-character Google App Password here (NO SPACES):
-        var appPassword = "fcka ejvl ufvv qtpv"; 
+        var settings = options.Value;
+        var senderEmail = settings.FromAddress;
 
-        // Connects to Google's real SMTP server with SSL enabled
-        using var client = new SmtpClient("smtp.gmail.com", 587)
+        using var client = new SmtpClient(settings.Host, settings.Port)
         {
-            Credentials = new NetworkCredential(senderEmail, appPassword),
-            EnableSsl = true,
+            UseDefaultCredentials = false,
+            EnableSsl = settings.EnableSsl,
             DeliveryMethod = SmtpDeliveryMethod.Network
         };
+        var username = settings.UserName;
+        if (!string.IsNullOrWhiteSpace(username))
+            client.Credentials = new NetworkCredential(username, settings.Password);
         
-        var mailMessage = new MailMessage(
+        using var mailMessage = new MailMessage(
             from: senderEmail,
             to: to,
             subject: subject,
