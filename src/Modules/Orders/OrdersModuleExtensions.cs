@@ -1,6 +1,4 @@
 using FluentValidation;
-using Microsoft.AspNetCore.Authorization;
-using Modules.Orders.Authorization;
 using FluentValidation.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -11,7 +9,7 @@ using Modules.Orders.Interfaces;
 using Modules.Orders.Persistence;
 using Modules.Orders.Persistence.Outbox;
 using Modules.Orders.Services;
-using Modules.Orders.Integration.Protos;
+using Shared.Integration.Inventory.V1;
 using Shared.Data;
 using Shared.Messaging;
 
@@ -33,7 +31,6 @@ public static class OrdersModuleExtensions
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
 
         services.AddScoped<OrderService>();
-        services.AddSingleton<IAuthorizationHandler, OrderOwnerOrAdminHandler>();
 
         services.AddScoped<IOrderService>(provider =>
         {

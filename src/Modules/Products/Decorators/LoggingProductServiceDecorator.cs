@@ -1,4 +1,3 @@
-using Shared.Results;
 using Microsoft.Extensions.Logging;
 using Modules.Products.Contracts;
 using Modules.Products.Interfaces;
@@ -17,7 +16,7 @@ public class LoggingProductServiceDecorator : IProductService
         _logger = logger;
     }
 
-    public async Task<Result<ProductResponse>> CreateProductAsync(CreateProductRequest request)
+    public async Task<ProductResponse> CreateProductAsync(CreateProductRequest request)
     {
         _logger.LogInformation("Executing CreateProductAsync for product '{ProductName}'", request.Name);
         var stopwatch = Stopwatch.StartNew();
@@ -25,27 +24,24 @@ public class LoggingProductServiceDecorator : IProductService
         var result = await _inner.CreateProductAsync(request);
         
         stopwatch.Stop();
-        if (result.IsSuccess)
-            _logger.LogInformation("CreateProductAsync executed successfully in {ElapsedMilliseconds}ms. New Product ID: {Id}", stopwatch.ElapsedMilliseconds, result.Value.Id);
-        else
-            _logger.LogWarning("Product creation failed: {Error}", result.Error.Detail);
+        _logger.LogInformation("CreateProductAsync executed successfully in {ElapsedMilliseconds}ms. New Product ID: {Id}", stopwatch.ElapsedMilliseconds, result.Id);
         
         return result;
     }
 
-    public async Task<Result<ProductResponse>> UpdateProductAsync(Guid id, UpdateProductRequest request)
+    public async Task<ProductResponse?> UpdateProductAsync(Guid id, UpdateProductRequest request)
     {
         _logger.LogInformation("Updating product {ProductId}", id);
         return await _inner.UpdateProductAsync(id, request);
     }
 
-    public async Task<Result<ProductResponse>> GetProductAsync(Guid id)
+    public async Task<ProductResponse?> GetProductAsync(Guid id)
     {
         _logger.LogInformation("Fetching product with ID {ProductId}", id);
         return await _inner.GetProductAsync(id);
     }
 
-    public async Task<Result<PaginatedProductResponse>> GetProductsAsync(string? category, int page, int pageSize)
+    public async Task<PaginatedProductResponse> GetProductsAsync(string? category, int page, int pageSize)
     {
         _logger.LogInformation("Fetching products (Category: {Category}, Page: {Page}, PageSize: {PageSize})", category ?? "All", page, pageSize);
         return await _inner.GetProductsAsync(category, page, pageSize);

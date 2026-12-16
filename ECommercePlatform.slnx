@@ -19,7 +19,4 @@
   <Folder Name="/src/Workers/">
     <Project Path="src/Workers/EmailWorker/EmailWorker.csproj" />
   </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/requirement-1/Requirement1.Checks.csproj" />
-  </Folder>
 </Solution>

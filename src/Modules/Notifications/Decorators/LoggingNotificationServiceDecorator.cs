@@ -17,7 +17,7 @@ public class LoggingNotificationServiceDecorator : INotificationService
 
     public async Task SendEmailAsync(string to, string subject, string body)
     {
-        _logger.LogInformation("Sending email to {ToEmail} with subject '{Subject}'", to, subject);
+        _logger.LogInformation("Sending email from nannrash81@gmail.com to {ToEmail} with subject '{Subject}'", to, subject);
         var stopwatch = Stopwatch.StartNew();
         
         await _inner.SendEmailAsync(to, subject, body);

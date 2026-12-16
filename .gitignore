@@ -25,7 +25,3 @@ Thumbs.db
 .idea/
 
 .fake
-
-# Isolated before/after verification sources, process logs and transient credentials
-artifacts/requirement-1/runtime/
-artifacts/requirement-1/results/*-dashboard/
