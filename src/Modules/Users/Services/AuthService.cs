@@ -2,6 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using MediatR;
+using Microsoft.Extensions.Options;
+using Shared.Results;
+using Shared;
 using Microsoft.IdentityModel.Tokens;
 using Modules.Users.Contracts;
 using Modules.Users.Entities;
@@ -15,20 +18,21 @@ public class AuthService : IAuthService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPublisher _publisher;
 
-    private const string JwtSecret = "super_secret_key_that_must_be_at_least_32_characters_long_for_hs256!";
+    private readonly JwtOptions _jwt;
 
-    public AuthService(IUserRepository userRepository, IUnitOfWork unitOfWork, IPublisher publisher)
+    public AuthService(IUserRepository userRepository, IUnitOfWork unitOfWork, IPublisher publisher, IOptions<JwtOptions> options)
     {
         _userRepository = userRepository;
         _unitOfWork = unitOfWork;
         _publisher = publisher;
+        _jwt = options.Value;
     }
 
-    public async Task<(bool Success, AuthResponse? Data, string? Error)> RegisterAsync(RegisterRequest request)
+    public async Task<Result<AuthResponse>> RegisterAsync(RegisterRequest request)
     {
         // 1. Query via Repository
         if (await _userRepository.ExistsByEmailAsync(request.Email))
-            return (false, null, "Email is already registered.");
+            return Result<AuthResponse>.Failure(Error.Conflict("Email is already registered."));
 
         var hashedPassword = BCrypt.Net.BCrypt.HashPassword(request.Password);
         
@@ -59,26 +63,26 @@ public class AuthService : IAuthService
         // 6. Generate JWT
         var token = GenerateJwtToken(user);
         
-        return (true, new AuthResponse(user.Id, user.Email, token), null);
+        return Result<AuthResponse>.Success(new AuthResponse(user.Id, user.Email, token));
     }
 
-    public async Task<(bool Success, AuthResponse? Data, string? Error)> LoginAsync(LoginRequest request)
+    public async Task<Result<AuthResponse>> LoginAsync(LoginRequest request)
     {
         // 1. Fetch fully hydrated Aggregate Root via Repository
         var user = await _userRepository.GetByEmailAsync(request.Email);
         
         if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
-            return (false, null, "Invalid email or password.");
+            return Result<AuthResponse>.Failure(Error.Unauthorized("Invalid email or password."));
 
         var token = GenerateJwtToken(user);
         
-        return (true, new AuthResponse(user.Id, user.Email, token), null);
+        return Result<AuthResponse>.Success(new AuthResponse(user.Id, user.Email, token));
     }
 
     private string GenerateJwtToken(User user)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
-        var key = Encoding.ASCII.GetBytes(JwtSecret);
+        var key = Encoding.UTF8.GetBytes(_jwt.Key);
         
         var tokenDescriptor = new SecurityTokenDescriptor
         {
@@ -88,7 +92,9 @@ public class AuthService : IAuthService
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(ClaimTypes.Role, user.Role.Name) 
             }),
-            Expires = DateTime.UtcNow.AddHours(2),
+            Issuer = _jwt.Issuer,
+            Audience = _jwt.Audience,
+            Expires = DateTime.UtcNow.AddMinutes(_jwt.ExpirationMinutes),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
         };
 
