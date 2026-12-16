@@ -4,16 +4,14 @@ namespace Modules.Users.Entities;
 
 public class User : BaseEntity
 {
-    public string Email { get; private set; }
-    public string PasswordHash { get; private set; }
+    public string Email { get; private set; } = null!;
+    public string PasswordHash { get; private set; } = null!;
     public int RoleId { get; private set; }
     public Role Role { get; private set; } = null!;
 
     // 1-to-1 Composition Navigation Properties
     public CustomerProfile? CustomerProfile { get; private set; }
     public AdminProfile? AdminProfile { get; private set; }
-
-    public DateTime CreatedAt { get; private set; }
 
     protected User() { } 
 

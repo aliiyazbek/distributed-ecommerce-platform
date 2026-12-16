@@ -1,6 +1,8 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -43,7 +45,23 @@ builder.Services.AddDbContext<UsersDbContext>(options =>
     options.UseNpgsql(connectionString, b => b.MigrationsAssembly("Modules.Users")));
 
 // 2. Swagger & Controllers
-builder.Services.AddControllers();
+builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var problem = ApiProblem.Create(context.HttpContext, 400, "Validation failed",
+            string.Join(" ", context.ModelState.Values.SelectMany(value => value.Errors)
+                .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage) ? "Invalid request value." : error.ErrorMessage)));
+        problem.Extensions["errors"] = context.ModelState.Where(entry => entry.Value!.Errors.Count > 0)
+            .ToDictionary(entry => entry.Key, entry => entry.Value!.Errors
+                .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage) ? "Invalid request value." : error.ErrorMessage).ToArray());
+        return new Microsoft.AspNetCore.Mvc.ObjectResult(problem)
+        {
+            StatusCode = 400,
+            ContentTypes = { "application/problem+json" }
+        };
+    };
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -52,7 +70,7 @@ builder.Services.AddSwaggerGen(options =>
         Type = SecuritySchemeType.Http,
         Scheme = "bearer",
         BearerFormat = "JWT",
-        Description = "Paste the token returned by POST /api/users/login"
+        Description = "Paste the token returned by POST /api/v1/users/login"
     });
     options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
     {
@@ -62,7 +80,15 @@ builder.Services.AddSwaggerGen(options =>
 
 // 3. Unified Error Handling (Requirement 1)
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-builder.Services.AddProblemDetails();
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
+{
+    context.ProblemDetails.Type = "about:blank";
+    context.ProblemDetails.Status ??= context.HttpContext.Response.StatusCode;
+    context.ProblemDetails.Title ??= Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(context.ProblemDetails.Status.Value);
+    context.ProblemDetails.Detail ??= context.ProblemDetails.Title;
+    context.ProblemDetails.Instance = context.HttpContext.Request.Path;
+    context.ProblemDetails.Extensions["correlationId"] = Shared.Observability.Correlation.Id;
+});
 
 // 4. API Versioning (Requirement 1)
 builder.Services.AddApiVersioning(options =>
@@ -70,6 +96,10 @@ builder.Services.AddApiVersioning(options =>
     options.DefaultApiVersion = new ApiVersion(1, 0);
     options.AssumeDefaultVersionWhenUnspecified = true;
     options.ReportApiVersions = true;
+}).AddMvc().AddApiExplorer(options =>
+{
+    options.GroupNameFormat = "'v'VVV";
+    options.SubstituteApiVersionInUrl = true;
 });
 
 // 4b. Forwarded Headers for Nginx Reverse Proxy (Requirement 5)
@@ -82,22 +112,38 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 // 5. JWT Authentication
-var jwtSecret = builder.Configuration["Jwt:Key"] ?? "super_secret_key_that_must_be_at_least_32_characters_long_for_hs256!";
+builder.Services.AddOptions<JwtOptions>()
+    .BindConfiguration(JwtOptions.SectionName)
+    .PostConfigure(options =>
+    {
+        if (builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(options.Key))
+            options.Key = "super_secret_key_that_must_be_at_least_32_characters_long_for_hs256!"; // Development only.
+    })
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Key) && options.Key.Length >= 32,
+        "Jwt:Key must contain at least 32 characters; configure a secret outside Development.")
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Issuer) && !string.IsNullOrWhiteSpace(options.Audience),
+        "Jwt:Issuer and Jwt:Audience are required.")
+    .Validate(options => options.ExpirationMinutes is > 0 and <= 1440, "Jwt:ExpirationMinutes must be between 1 and 1440.")
+    .ValidateOnStart();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(jwtSecret)),
-            ValidateIssuer = false,
-            ValidateAudience = false,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero
-        };
-
         options.Events = new JwtBearerEvents
         {
+            OnChallenge = context =>
+            {
+                context.HandleResponse();
+                context.Response.Headers.WWWAuthenticate = "Bearer";
+                return ApiProblem.WriteAsync(context.HttpContext, 401, detail: "Authentication is required.");
+            },
+            OnForbidden = context => ApiProblem.WriteAsync(context.HttpContext, 403,
+                detail: "You do not have permission to perform this action."),
+            OnTokenValidated = context =>
+            {
+                if (!Guid.TryParse(context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out _))
+                    context.Fail("A valid user identifier is required.");
+                return Task.CompletedTask;
+            },
             OnMessageReceived = context =>
             {
                 var accessToken = context.Request.Query["access_token"];
@@ -109,12 +155,37 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             }
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((bearer, options) =>
+    {
+        var jwt = options.Value;
+        bearer.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+            ValidateIssuer = true,
+            ValidIssuer = jwt.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwt.Audience,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero
+        };
+    });
+builder.Services.AddAuthorization(options =>
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 // 6. Fallback Local Rate Limiting (RedisAuthRateLimiterMiddleware enforces the global limit across instances)
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, cancellationToken) =>
+    {
+        var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var remaining)
+            ? Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds)) : 10;
+        context.HttpContext.Response.Headers.RetryAfter = retryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new ValueTask(ApiProblem.WriteAsync(context.HttpContext, 429,
+            detail: "Rate limit exceeded. Please try again later.", cancellationToken: cancellationToken));
+    };
 
     options.AddPolicy("auth-limit", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -179,11 +250,19 @@ app.UseMiddleware<ReadSourceHeaderMiddleware>();  // X-Db-Read: REPLICA | PRIMAR
 // Apply Security Headers (Requirement 1)
 app.Use(async (context, next) =>
 {
-    context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
-    context.Response.Headers.Append("X-Frame-Options", "DENY");
-    context.Response.Headers.Append("X-XSS-Protection", "1; mode=block");
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-Frame-Options"] = "DENY";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+        return Task.CompletedTask;
+    });
     await next();
 });
+
+app.UseStatusCodePages(context => ApiProblem.WriteAsync(context.HttpContext,
+    context.HttpContext.Response.StatusCode));
 
 app.UseExceptionHandler(); // Catches all errors and routes them to GlobalExceptionHandler
 
@@ -200,6 +279,7 @@ if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_HTTPS_P
 
 app.UseStaticFiles();
 
+app.UseRouting();
 app.UseMiddleware<RedisAuthRateLimiterMiddleware>(); // Shared auth rate limit across all 3 API instances
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -207,6 +287,6 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapNotificationsHubs();
-app.MapPrometheusScrapingEndpoint().DisableHttpMetrics();
+app.MapPrometheusScrapingEndpoint().AllowAnonymous().DisableHttpMetrics();
 
 app.Run();
